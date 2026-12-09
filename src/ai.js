@@ -1,7 +1,7 @@
 // Chop Chop AI rewrite: the source recipe into the step format, through the Claude API.
 // Cheapest capable model per step: Haiku 5.5 first, Sonnet 5.5 only when the validator rejects Haiku's result.
 // A sample of imports also runs Sonnet in the background, so the two can be compared on cost and quality.
-import { RECIPE_SCHEMA, sanitizeRecipe, validateRecipe } from "../public/js/core/recipe.js";
+import { RECIPE_SCHEMA, fixTimerRanges, repairAmounts, sanitizeRecipe, sourceMethodText, validateRecipe } from "../public/js/core/recipe.js";
 
 export const MODELS = {
   haiku: "claude-haiku-5-5",
@@ -52,14 +52,14 @@ Ingredients
 - One entry per source ingredient line, in the source order. Keep source_text exactly as the line reads.
 - id: a short lowercase name with hyphens, unique in the recipe, for example "onion", "olive-oil", "butter-2".
 - name: the ingredient as a cook would say it ("red onion", "plain flour"), without the amount or preparation.
-- qty and unit: the amount from the line. Use the unit list exactly. Use an empty unit for a count ("2 eggs" is qty 2, unit ""). When the line gives two systems ("1 cup (240 ml)"), keep the first exactly as written, and never convert: a cups recipe stays in cups, a grams recipe in grams. A range keeps its lower number and says the range in note. "To taste" or "for serving" has qty null.
+- qty and unit: the amount from the line. Use the unit list exactly. Use an empty unit for a count ("2 eggs" is qty 2, unit ""). When the line gives two systems ("1 cup (240 ml)"), keep the first exactly as written, and never convert: a cups recipe stays in cups, a grams recipe in grams. A range keeps its lower number and says the range in note. "To taste" or "for serving" has qty null. Read fractions and mixed numbers exactly: "2/3 cup" is qty 0.667, "1 1/2 tsp" is 1.5.
 - note: preparation or size words from the line ("finely chopped", "room temperature", "14 oz can"), or "". An optional ingredient says "optional" in note, and the step that uses it says "if using".
 - category: the closest picture group: veg, aromatic (onion, garlic, ginger, chili, celery), herb (leafy greens too), liquid, dairy, fat, grain (pasta, rice, bread, beans), protein, sweet, flour (flour, starch, raising agents, cocoa), spice (salt and pepper too), egg, sauce, other.
 
 Steps
 - One action per step. Split a sentence with two separate actions into two steps ("Dice the onion and heat the oil" becomes two). Keep the original order. Never add a step the recipe does not imply, except a short first step to preheat the oven when the recipe bakes and says so later.
 - action: the closest verb from the list. Use "measure" for add, combine, mix in or place. Use "saute" for fry, brown, sear or cook in a pan. Use "rest" for cool, chill, rest or rise. Use "do" only when nothing fits.
-- text: one or two short sentences in plain words, the instruction first. Write each ingredient the step uses as its id in braces, exactly once, in place of its name: "Dice {onion} into pea-sized pieces." The app shows the amount there, so never write an amount or unit in the text ("Cook {butter}", not "Cook 113 g of {butter}"). Keep doneness cues and temperatures from the recipe. No links, no markup.
+- text: one or two short sentences in plain words, the instruction first. Write each ingredient the step uses as its id in braces, exactly once, in place of its name: "Dice {onion} into pea-sized pieces." The app shows the amount there, so never write an amount or unit in the text ("Cook {butter}", not "Cook 113 g of {butter}"). Keep doneness cues and temperatures from the recipe: every oven or oil temperature goes in the text of the step that uses it, with both scales when the recipe gives both, and an internal temperature for doneness goes in that step's cue. No links, no markup.
 - ingredients: every ingredient the step uses, with the amount used in this step. Across all steps, each ingredient's amounts must add up to its total. When the recipe splits an ingredient ("half the butter", "the remaining sugar"), give each step its part and set certain to false. When you had to guess or convert an amount, set certain to false. A later mention of an ingredient already fully used (stir the onions you added earlier) lists it with qty null and certain true.
 - vessel: where the work happens: board for cutting, pan, pot, bowl, or tin for anything baked or roasted.
 - dish_after: the vessel the cook is building the dish in after this step, and its full contents as ingredient ids. Replace the list each step: when something is drained, blended or moved to another vessel, the list follows it. Before anything goes into a vessel, use board with what has been cut so far.
@@ -142,7 +142,11 @@ export async function rewriteWithModel(client, model, source, pageText = null) {
     throw err;
   }
   const recipe = sanitizeRecipe(parsed);
-  return { recipe, validation: validateRecipe(recipe), usage: response.usage, usd, model: usedModel, stop_reason: response.stop_reason };
+  // Deterministic repairs from the source before judging: an amount misread from its own line, a short-end timer.
+  const method = sourceMethodText(source, pageText);
+  const repaired = repairAmounts(recipe);
+  const timers = fixTimerRanges(recipe, method);
+  return { recipe, validation: validateRecipe(recipe, method), repaired, timers_fixed: timers, usage: response.usage, usd, model: usedModel, stop_reason: response.stop_reason };
 }
 
 /** The Anthropic client, created only when a key is present. Dynamic import keeps tests free of the SDK. */

@@ -1,5 +1,5 @@
 // The shared picture library: one small SVG per piece of gear, per prepped item (onion / diced) and per finished
-// dish, drawn once by Haiku in the app's style and reused by every recipe. Stored in KV as "art:<key>".
+// dish, drawn once by Haiku in the app's style and reused by every recipe. Stored in the D1 "art" table by key.
 // Everything the model writes passes an allowlist sanitizer, and the app shows it through <img>, where SVG cannot
 // run script, so a bad drawing can only ever look wrong.
 import { MODELS, PRICES, costOf } from "./ai.js";
@@ -132,18 +132,19 @@ export async function drawWithModel(client, item, model = MODELS.haiku) {
  * deps: { client, fitsCap(usd) -> Promise<bool>, logCost(meta) -> Promise<void> }.
  * Returns { have: [keys], made: [keys], failed: [keys], skipped: n, usd }.
  */
-export async function ensureArt(env, items, deps, max = ART_PER_CALL) {
+export async function ensureArt(store, items, deps, max = ART_PER_CALL) {
   const wanted = [...new Map(items.filter((i) => i && ART_KEY.test(i.key)).map((i) => [i.key, i])).values()].slice(0, 200);
-  const exists = await Promise.all(wanted.map((i) => env.CHOP.get(`art:${i.key}`).then((v) => v !== null)));
-  const have = wanted.filter((_, n) => exists[n]).map((i) => i.key);
+  const drawn = await store.artHave(wanted.map((i) => i.key));
+  const have = wanted.filter((i) => drawn.has(i.key)).map((i) => i.key);
   // A key that failed in the last day is not paid for again until its marker expires.
-  const failedLately = await Promise.all(wanted.map((i, n) => (exists[n] ? false : env.CHOP.get(`artfail:${i.key}`).then((v) => v !== null))));
-  const missing = wanted.filter((_, n) => !exists[n] && !failedLately[n]);
+  const notDrawn = wanted.filter((i) => !drawn.has(i.key));
+  const failedLately = await store.flagsLive(notDrawn.map((i) => `artfail:${i.key}`));
+  const missing = notDrawn.filter((i) => !failedLately.has(`artfail:${i.key}`));
   let todo = deps.client ? missing.slice(0, max) : [];
   const made = [];
   const failed = [];
   let usd = 0;
-  // One cost entry per batch (reserved at the worst case, then settled), to stay well inside KV's daily writes.
+  // One cost entry per batch (reserved at the worst case, then settled), so the cost log stays small.
   const reserve = artWorstCaseUsd() * todo.length;
   if (todo.length && !(await deps.fitsCap(reserve))) { failed.push(...todo.map((i) => i.key)); todo = []; }
   if (!todo.length) return { have, made, failed, skipped: missing.length - failed.length, usd };
@@ -158,14 +159,14 @@ export async function ensureArt(env, items, deps, max = ART_PER_CALL) {
         tokens.in += u.input_tokens || 0; tokens.out += u.output_tokens || 0;
         tokens.cr += u.cache_read_input_tokens || 0; tokens.cw += u.cache_creation_input_tokens || 0;
         model = r.model;
-        await env.CHOP.put(`art:${item.key}`, r.svg, { metadata: { at: new Date().toISOString(), model: r.model, label: String(item.label || "").slice(0, 80) } });
+        await store.putArt(item.key, r.svg, { at: new Date().toISOString(), model: r.model, label: String(item.label || "").slice(0, 80) });
         usd += r.usd;
         made.push(item.key);
       } catch (e) {
         // A call with no usage back is counted at its worst case: an overcount, never an undercount.
         usd += e.usd ?? artWorstCaseUsd();
         failed.push(item.key);
-        try { await env.CHOP.put(`artfail:${item.key}`, "1", { expirationTtl: 86400 }); } catch { /* best effort */ }
+        try { await store.setFlag(`artfail:${item.key}`, 86400); } catch { /* best effort */ }
       }
     }));
   }
@@ -181,19 +182,19 @@ const SVG_HEADERS = {
 };
 
 /** GET /art/<kind>/<slug>.svg and /art/hero/<recipe id>: public, read only, nothing is ever made here. */
-export async function serveArt(env, pathname) {
+export async function serveArt(store, pathname) {
   const m = pathname.match(/^\/art\/(gear|mise|dish)\/([a-z0-9-]{1,60})\.svg$/);
   if (m) {
-    const svg = await env.CHOP.get(`art:${m[1]}/${m[2]}`);
+    const svg = await store.art(`${m[1]}/${m[2]}`);
     return svg ? new Response(svg, { headers: SVG_HEADERS }) : new Response("Not drawn yet.", { status: 404, headers: { "cache-control": "no-store" } });
   }
   // Photos sit under a random token, never the recipe id: the id is a hash of the recipe's link, so anyone could
   // otherwise test whether a given recipe is in this library.
   const h = pathname.match(/^\/art\/hero\/([0-9a-f]{32})$/);
   if (h) {
-    const got = await env.CHOP.getWithMetadata(`hero:${h[1]}`, "arrayBuffer");
-    if (!got || !got.value) return new Response("No photo.", { status: 404, headers: { "cache-control": "no-store" } });
-    return new Response(got.value, { headers: { "content-type": got.metadata?.type || "image/jpeg", "x-content-type-options": "nosniff",
+    const got = await store.photo(h[1]);
+    if (!got) return new Response("No photo.", { status: 404, headers: { "cache-control": "no-store" } });
+    return new Response(got.bytes, { headers: { "content-type": got.type || "image/jpeg", "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'", "cache-control": "public, max-age=604800" } });
   }
   return new Response("Not found.", { status: 404 });

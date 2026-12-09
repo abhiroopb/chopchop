@@ -2,6 +2,8 @@
 // Private prototype (milestone 0): no accounts, no sign-ups. Devices pair once with a one-time code from the laptop.
 import { FetchRefused, checkUrl, fetchImage, jsonLdBlocks, normalizeUrl, pageText, safeFetch } from "./safe-fetch.js";
 import { ensureArt, serveArt } from "./artlib.js";
+import { Store, WritesPaused } from "./store.js";
+import { DEVICES_MOVED, MIGRATE_STEPS, migrateStep } from "./migrate.js";
 import { recipeArtKeys } from "../public/js/core/artkeys.js";
 import { MODELS, maxTokensFor, makeClient, rewriteWithModel, userContent, worstCaseUsd } from "./ai.js";
 import { judgeContent, judgeWithModel, judgeWorstCaseUsd } from "./judge.js";
@@ -9,8 +11,8 @@ import { applyEdit, decodeEntities, findRecipeNode, imageOf, openChecks, sanitiz
 
 // The monthly AI budget the Worker enforces itself: a hard cap set by MONTHLY_CAP_USD in wrangler.toml.
 export const DEFAULT_CAP_USD = 20;
-// Kept unspent below the cap: KV lists can lag about a minute, so two devices importing at once may each miss
-// the other's newest row. Half a dollar covers several worst-case calls.
+// Kept unspent below the cap: two devices importing at the same moment each check the spend before either has
+// written its reservation. Half a dollar covers several worst-case calls.
 export const HEADROOM_USD = 0.5;
 export const IMPORTS_PER_HOUR = 30;
 export const DEVICE_TTL_S = 90 * 86400; // a device unused for 90 days must pair again
@@ -41,64 +43,87 @@ export function monthKey(d = new Date()) {
   return d.toISOString().slice(0, 7);
 }
 
+// ---------- storage ----------
+
+export { WritesPaused };
+
+/** WRITES = "off" in wrangler.toml pauses every database write except unpairing (see store.js). */
+export function writesPaused(env) {
+  return String(env.WRITES || "").toLowerCase() === "off";
+}
+
+/** The request's store, made once per env. */
+export function storeOf(env) {
+  if (!env.store) env.store = new Store(env.DB, { writes: !writesPaused(env) });
+  return env.store;
+}
+
 // ---------- auth ----------
 
 async function deviceFor(request, env) {
   const auth = request.headers.get("authorization") || "";
   const m = auth.match(/^Bearer ([A-Za-z0-9_-]{30,100})$/);
   if (!m) return null;
-  const key = `dev:${await sha256hex(m[1])}`;
-  const dev = await env.CHOP.get(key, "json");
+  const store = storeOf(env);
+  const id = await sha256hex(m[1]);
+  let dev = await store.device(id);
+  // While the old KV namespace is still bound and the device copy has not finished, a device not copied yet is read
+  // from it and copied, so no paired device is logged out by the move. After the copy, D1 alone decides.
+  if (!dev && env.LEGACY_KV && !(await store.flag(DEVICES_MOVED))) {
+    const old = await env.LEGACY_KV.get(`dev:${id}`, "json");
+    if (old) {
+      dev = { name: old.name, paired: old.paired, seen: old.seen, operator: !!old.operator };
+      try { await store.putDevice(id, dev, old.operator ? 3600 : DEVICE_TTL_S); } catch { /* read-only: copied by the migration */ }
+    }
+  }
   if (!dev) return null;
   // Sliding expiry: refresh at most once a day, so a device in use never expires and a lost one does.
   if (!dev.operator && (!dev.seen || Date.now() - Date.parse(dev.seen) > 86400000)) {
-    // Best effort: a refused write (the daily KV limit) must never lock a paired device out of reading.
-    try { await env.CHOP.put(key, JSON.stringify({ ...dev, seen: new Date().toISOString() }), { expirationTtl: DEVICE_TTL_S }); } catch { /* next request */ }
+    // Best effort: a refused write (read-only mode, a storage limit) must never lock a paired device out of reading.
+    try {
+      await store.touchDevice(id, new Date().toISOString(), DEVICE_TTL_S);
+      await store.sweep(); // at most once a day per device: clear lapsed codes, counters and flags
+    } catch { /* next request */ }
   }
-  return { ...dev, key };
+  return { ...dev, id };
 }
 
 async function handlePair(request, env) {
+  const store = storeOf(env);
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const failKey = `pairfail:${await sha256hex(ip)}`;
-  const fails = Number((await env.CHOP.get(failKey)) || 0);
-  if (fails >= 20) return err(429, "Too many pairing attempts. Try again in an hour.");
+  if ((await store.count(failKey)) >= 20) return err(429, "Too many pairing attempts. Try again in an hour.");
   let body;
   try { body = await request.json(); } catch { return err(400, "Send JSON."); }
   const code = String(body.code || "").trim();
   const name = String(body.name || "device").replace(/[^\w .'-]/g, "").slice(0, 40) || "device";
-  const pairKey = `pair:${await sha256hex(code)}`;
-  const pair = code.length >= 16 ? await env.CHOP.get(pairKey, "json") : null;
-  if (!pair || !(pair.uses > 0) || Date.parse(pair.expires) < Date.now()) {
-    await env.CHOP.put(failKey, String(fails + 1), { expirationTtl: 3600 });
+  const ok = code.length >= 16 && (await store.usePairCode(await sha256hex(code)));
+  if (!ok) {
+    await store.bump(failKey, 3600);
     return err(403, "That pairing link is not valid any more. Ask for a new one.");
   }
-  const left = pair.uses - 1;
-  if (left > 0) await env.CHOP.put(pairKey, JSON.stringify({ ...pair, uses: left }), { expiration: Math.floor(Date.parse(pair.expires) / 1000) });
-  else await env.CHOP.delete(pairKey);
   const token = randomToken();
   const now = new Date().toISOString();
-  await env.CHOP.put(`dev:${await sha256hex(token)}`, JSON.stringify({ name, paired: now, seen: now }), { expirationTtl: DEVICE_TTL_S });
+  await store.putDevice(await sha256hex(token), { name, paired: now, seen: now }, DEVICE_TTL_S);
   return json({ token, name });
 }
 
 // ---------- costs and the spend breaker ----------
 
-/** Every cost row this month (kept in KV list metadata, so one list call reads them all). */
+/** Every cost row this month. */
 export async function monthCosts(env, month = monthKey()) {
-  const rows = [];
-  let cursor;
-  do {
-    const page = await env.CHOP.list({ prefix: `cost:${month}:`, cursor, limit: 1000 });
-    for (const k of page.keys) if (k.metadata) rows.push(k.metadata);
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-  return rows;
+  return storeOf(env).monthCosts(month);
 }
 
+/** This month's spend: one SUM over the month's rows. */
 export async function monthSpend(env) {
-  const rows = await monthCosts(env);
-  return Math.round(rows.reduce((s, r) => s + (r.usd || 0), 0) * 1e6) / 1e6;
+  return storeOf(env).monthSpend(monthKey());
+}
+
+/** A new cost row's id and time fields. */
+function newCost() {
+  const at = new Date();
+  return { id: `${at.toISOString()}:${randomToken(4)}`, month: monthKey(at), at: at.toISOString() };
 }
 
 function capUsd(env) {
@@ -116,24 +141,24 @@ export function fitsUnderCap(spent, reserve, cap, headroom = HEADROOM_USD) {
  * times out or throws without usage still counts against the cap. The row is then replaced with the real cost.
  */
 async function meteredRewrite(env, client, model, purpose, source, text, meta) {
-  const at = new Date();
-  const key = `cost:${monthKey(at)}:${at.toISOString()}:${randomToken(4)}`;
+  const store = storeOf(env);
+  const { id, month, at } = newCost();
   const reserve = worstCaseUsd(model, userContent(source, text).length, maxTokensFor(source, text));
-  const base = { ...meta, model, purpose, at: at.toISOString() };
-  await env.CHOP.put(key, "1", { metadata: { ...base, usd: reserve, reserved: true } });
+  const base = { ...meta, model, purpose, month, at };
+  await store.putCost(id, { ...base, usd: reserve, reserved: true });
   try {
     const r = await rewriteWithModel(client, model, source, text);
     const u = r.usage || {};
-    await env.CHOP.put(key, "1", { metadata: { ...base, model: r.model, usd: r.usd, in: u.input_tokens || 0, out: u.output_tokens || 0,
-      cr: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, ok: r.validation.ok, empty: !!r.validation.empty } });
+    await store.putCost(id, { ...base, model: r.model, usd: r.usd, in: u.input_tokens || 0, out: u.output_tokens || 0,
+      cr: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, ok: r.validation.ok, empty: !!r.validation.empty });
     return r;
   } catch (e) {
     if (e.usd !== undefined) {
-      await env.CHOP.put(key, "1", { metadata: { ...base, model: e.model || model, purpose: `${purpose}-failed`, usd: e.usd,
-        in: e.usage?.input_tokens || 0, out: e.usage?.output_tokens || 0, ok: false, why: e.why || String(e.message).slice(0, 120) } });
+      await store.putCost(id, { ...base, model: e.model || model, purpose: `${purpose}-failed`, usd: e.usd,
+        in: e.usage?.input_tokens || 0, out: e.usage?.output_tokens || 0, ok: false, why: e.why || String(e.message).slice(0, 120) });
     } else {
       // No usage came back, so the reservation stays as the cost: an overcount, never an undercount.
-      await env.CHOP.put(key, "1", { metadata: { ...base, purpose: `${purpose}-unknown`, usd: reserve, reserved: true, why: String(e.message || e).slice(0, 120) } });
+      await store.putCost(id, { ...base, purpose: `${purpose}-unknown`, usd: reserve, reserved: true, why: String(e.message || e).slice(0, 120) });
     }
     throw e;
   }
@@ -156,30 +181,30 @@ export function assetLinks(env) {
 }
 
 async function libraryIndex(env) {
-  return (await env.CHOP.get("recipes:index", "json")) || [];
+  return storeOf(env).library();
+}
+
+/** The library list's row for one recipe. */
+export function recipeSummary(recipe) {
+  return { title: recipe.title, site: recipe.credit?.site || "", created_at: recipe.created_at || null,
+    updated_at: recipe.updated_at || recipe.created_at || null, steps: (recipe.steps || []).length, flags: openChecks(recipe) };
 }
 
 async function saveRecipe(env, recipe) {
   recipe.updated_at = new Date().toISOString();
-  await env.CHOP.put(`recipe:${recipe.id}`, JSON.stringify(recipe));
-  const index = (await libraryIndex(env)).filter((r) => r.id !== recipe.id);
-  index.unshift({ id: recipe.id, title: recipe.title, site: recipe.credit.site, created_at: recipe.created_at, steps: recipe.steps.length, flags: openChecks(recipe), updated_at: recipe.updated_at });
-  await env.CHOP.put("recipes:index", JSON.stringify(index.slice(0, 500)));
+  await storeOf(env).putRecipe(recipe, recipeSummary(recipe));
 }
 
 // ---------- import ----------
 
 async function importRateOk(env) {
-  const hour = new Date().toISOString().slice(0, 13);
-  const key = `rate:${hour}`;
-  const n = Number((await env.CHOP.get(key)) || 0);
-  if (n >= IMPORTS_PER_HOUR) return false;
-  await env.CHOP.put(key, String(n + 1), { expirationTtl: 7200 });
-  return true;
+  const store = storeOf(env);
+  const key = `rate:${new Date().toISOString().slice(0, 13)}`;
+  return (await store.bump(key, 7200)) <= IMPORTS_PER_HOUR;
 }
 
 const usable = (r) => r && !r.validation.empty;
-const problems = (v) => v.missing.length + (v.unplaced || []).length + v.doubled.length + v.unknown_refs.length + v.bad_placeholders.length;
+const problems = (v) => v.missing.length + (v.unplaced || []).length + v.doubled.length + v.unknown_refs.length + v.bad_placeholders.length + (v.dropped_temps || []).length;
 
 /** A tip marked "from the recipe" keeps that label only when its words are in the source; otherwise it is an AI tip. */
 export function checkTipSources(recipe, source, text) {
@@ -207,7 +232,8 @@ export async function importRecipe(env, input, deps = {}) {
   const url = checkUrl(input.url, ownHost).toString();
   const key = normalizeUrl(url);
   const id = (await sha256hex(key)).slice(0, 16);
-  const existing = await env.CHOP.get(`recipe:${id}`, "json");
+  const store = storeOf(env);
+  const existing = await store.recipe(id);
   if (existing && (!input.force || ((existing.edits || []).length && !input.overwrite_edits))) {
     // A forced re-import never wipes the cook's own fixes unless the caller says so.
     return { recipe: existing, cached: true, kept_edits: !!input.force };
@@ -277,13 +303,13 @@ export async function importRecipe(env, input, deps = {}) {
     if (fitsUnderCap(spent, worstCaseUsd(MODELS.sonnet, chars, outTokens), cap)) {
       try {
         const alt = await meteredRewrite(env, client, MODELS.sonnet, "sonnet-sample", source, text, meta);
-        await env.CHOP.put(`alt:${id}`, JSON.stringify({ model: alt.model, usd: alt.usd, validation: alt.validation, recipe: alt.recipe, at: new Date().toISOString() }));
+        await store.putAlt(id, { model: alt.model, usd: alt.usd, validation: alt.validation, recipe: alt.recipe, at: new Date().toISOString() });
       } catch { /* logged by meteredRewrite */ }
     }
   }
 
   const r = checkTipSources(result.recipe, source, text);
-  const usdTotal = (await monthCosts(env)).filter((c) => c.recipe === id && c.purpose !== "sonnet-sample").reduce((s, c) => s + (c.usd || 0), 0);
+  const usdTotal = await store.recipeSpend(monthKey(), id);
   const recipe = {
     id,
     title: source.title,
@@ -307,10 +333,10 @@ export async function importRecipe(env, input, deps = {}) {
     const hero = await attachHero(env, id, source.image, deps);
     if (hero) recipe.image = hero;
   }
-  if (existing && heroKey(existing.image) && existing.image !== recipe.image) await env.CHOP.delete(heroKey(existing.image));
+  if (existing && heroToken(existing.image) && existing.image !== recipe.image) await store.deletePhoto(heroToken(existing.image));
   await saveRecipe(env, recipe);
   // The source as read, so the quality judge can compare the rewrite with it later without fetching again.
-  await env.CHOP.put(`src:${id}`, JSON.stringify({ source, text: text ? text.slice(0, 30000) : null }));
+  await store.putSource(id, { source, text: text ? text.slice(0, 30000) : null });
   return { recipe, cached: false };
 }
 
@@ -323,33 +349,34 @@ export function ogImage(html, base) {
   return c ? imageOf(c[1], base) : "";
 }
 
-/** Copy the recipe's own photo into KV, so the app serves it from its own host and offline. Returns its path or "". */
+/** Copy the recipe's own photo into the store, so the app serves it from its own host and offline. Returns its path or "". */
 export async function attachHero(env, id, imageUrl, deps = {}) {
   const get = deps.fetchImage || ((u) => fetchImage(u, { ownHost: env.OWN_HOST || "" }));
   try {
     const { bytes, type } = await get(imageUrl);
     if (!bytes || !bytes.byteLength) return "";
     const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    await env.CHOP.put(`hero:${token}`, bytes, { metadata: { type, recipe: id, at: new Date().toISOString() } });
+    if (!(await storeOf(env).putPhoto(token, bytes, type, id))) return "";
     return `/art/hero/${token}`;
-  } catch {
+  } catch (e) {
+    if (e instanceof WritesPaused) throw e;
     return "";
   }
 }
 
 export const HERO_PATH = /^\/art\/hero\/[0-9a-f]{32}$/;
 
-/** The KV key behind a recipe's photo path, or null. */
-function heroKey(image) {
-  return HERO_PATH.test(image || "") ? `hero:${image.slice(10)}` : null;
+/** The photo token behind a recipe's photo path, or null. */
+function heroToken(image) {
+  return HERO_PATH.test(image || "") ? image.slice(10) : null;
 }
 
-/** Operator: find and store the photo for a recipe imported before photos were kept (or under the old key). */
+/** Operator: find and store the photo for a recipe imported before photos were kept. */
 export async function backfillHero(env, id, deps = {}) {
-  const recipe = await env.CHOP.get(`recipe:${id}`, "json");
+  const recipe = await storeOf(env).recipe(id);
   if (!recipe) throw new FetchRefused("No such recipe.");
-  if (HERO_PATH.test(recipe.image || "")) return { id, image: recipe.image, already: true };
-  await env.CHOP.delete(`hero:${id}`); // the old id-keyed copy
+  // A photo path only counts when its photo is really stored (one skipped in the move to D1 is fetched again).
+  if (HERO_PATH.test(recipe.image || "") && (await storeOf(env).photo(heroToken(recipe.image)))) return { id, image: recipe.image, already: true };
   const fetchPage = deps.fetchPage || ((u) => safeFetch(u, { ownHost: env.OWN_HOST || "" }));
   const page = await fetchPage(recipe.credit?.url || "");
   const node = findRecipeNode(jsonLdBlocks(page.html));
@@ -358,26 +385,28 @@ export async function backfillHero(env, id, deps = {}) {
   if (image) {
     recipe.image = image;
     await saveRecipe(env, recipe);
+  } else if (recipe.image) {
+    delete recipe.image; // a dead photo link: the last screen shows the drawn dish instead
+    await saveRecipe(env, recipe);
   }
   return { id, image, found: !!url };
 }
 
-/** Write one cost-log entry (or replace the one at `key`); returns its key. */
-async function logCost(env, meta, key = null) {
-  const at = new Date();
-  const k = key || `cost:${monthKey(at)}:${at.toISOString()}:${randomToken(4)}`;
-  await env.CHOP.put(k, "1", { metadata: { at: at.toISOString(), ...meta } });
-  return k;
+/** Write one cost-log entry (or replace the one with this id); returns its id. */
+async function logCost(env, meta, id = null) {
+  const row = newCost();
+  await storeOf(env).putCost(id || row.id, { month: row.month, at: row.at, ...meta });
+  return id || row.id;
 }
 
 /** Make the missing pictures one recipe needs. Paired devices only; every drawing is metered under the cap. */
 export async function artForRecipe(env, id, deps = {}) {
-  const recipe = await env.CHOP.get(`recipe:${id}`, "json");
+  const recipe = await storeOf(env).recipe(id);
   if (!recipe) throw new FetchRefused("No such recipe.");
   const clientFor = deps.clientFor || (async () => (env.ANTHROPIC_API_KEY ? makeClient(env.ANTHROPIC_API_KEY) : null));
   const client = await clientFor();
   const cap = capUsd(env);
-  const r = await ensureArt(env, recipeArtKeys(recipe), {
+  const r = await ensureArt(storeOf(env), recipeArtKeys(recipe), {
     client,
     fitsCap: async (usd) => fitsUnderCap(await monthSpend(env), usd, cap),
     logCost: (meta, key) => logCost(env, { recipe: id, host: recipe.credit?.site || "", ...meta }, key),
@@ -389,8 +418,9 @@ export async function artForRecipe(env, id, deps = {}) {
 
 /** Grade one stored recipe against its stored source. model is "haiku" (default) or "sonnet" for calibration. */
 export async function judgeRecipe(env, id, which = "haiku", deps = {}) {
-  const recipe = await env.CHOP.get(`recipe:${id}`, "json");
-  const src = await env.CHOP.get(`src:${id}`, "json");
+  const store = storeOf(env);
+  const recipe = await store.recipe(id);
+  const src = await store.source(id);
   if (!recipe || !src) throw new FetchRefused("No stored recipe and source for that id: import it again with force.");
   const clientFor = deps.clientFor || (async () => (env.ANTHROPIC_API_KEY ? makeClient(env.ANTHROPIC_API_KEY) : null));
   const client = await clientFor();
@@ -399,18 +429,17 @@ export async function judgeRecipe(env, id, which = "haiku", deps = {}) {
   const content = judgeContent(src.source, src.text, recipe);
   const reserve = judgeWorstCaseUsd(model, content.length);
   if (!fitsUnderCap(await monthSpend(env), reserve, capUsd(env))) throw new FetchRefused("The judge would not fit under this month's cap.");
-  const at = new Date();
-  const key = `cost:${monthKey(at)}:${at.toISOString()}:${randomToken(4)}`;
-  const base = { recipe: id, host: recipe.credit?.site || "", model, purpose: "judge", at: at.toISOString() };
-  await env.CHOP.put(key, "1", { metadata: { ...base, usd: reserve, reserved: true } });
+  const cost = newCost();
+  const base = { recipe: id, host: recipe.credit?.site || "", model, purpose: "judge", month: cost.month, at: cost.at };
+  await store.putCost(cost.id, { ...base, usd: reserve, reserved: true });
   try {
     const r = await judgeWithModel(client, model, content);
     const u = r.usage || {};
-    await env.CHOP.put(key, "1", { metadata: { ...base, model: r.model, usd: r.usd, in: u.input_tokens || 0, out: u.output_tokens || 0,
-      cr: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, ok: true } });
+    await store.putCost(cost.id, { ...base, model: r.model, usd: r.usd, in: u.input_tokens || 0, out: u.output_tokens || 0,
+      cr: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, ok: true });
     return { id, model: r.model, usd: r.usd, grade: r.grade };
   } catch (e) {
-    await env.CHOP.put(key, "1", { metadata: { ...base, purpose: "judge-failed", usd: e.usd ?? reserve, reserved: e.usd === undefined, why: String(e.message).slice(0, 120) } });
+    await store.putCost(cost.id, { ...base, purpose: "judge-failed", usd: e.usd ?? reserve, reserved: e.usd === undefined, why: String(e.message).slice(0, 120) });
     throw e;
   }
 }
@@ -419,32 +448,14 @@ export async function judgeRecipe(env, id, which = "haiku", deps = {}) {
 
 const SAVED_ID = /^[\w-]{1,40}$/;
 
-// One KV key per saved recipe ("fav:<id>", the time in its metadata), so two devices saving at once never
-// overwrite each other. The older single-list key is moved over on first read.
+// One row per saved recipe, so two devices saving at once never overwrite each other.
 export async function savedList(env) {
-  const legacy = await env.CHOP.get("saved:list", "json");
-  if (Array.isArray(legacy)) {
-    for (const x of legacy.slice(0, 500)) if (x && SAVED_ID.test(String(x.id))) await setSaved(env, String(x.id), true, x.at);
-    await env.CHOP.delete("saved:list");
-  }
-  const out = [];
-  let cursor;
-  do {
-    const page = await env.CHOP.list({ prefix: "fav:", cursor });
-    for (const k of page.keys) out.push({ id: k.name.slice(4), at: (k.metadata && k.metadata.at) || "" });
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor && out.length < 1000);
-  return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 500);
+  return storeOf(env).savedList(500);
 }
 
 export async function setSaved(env, id, on, at = null) {
   if (!SAVED_ID.test(String(id))) return false;
-  if (on) {
-    const when = String(at || new Date().toISOString()).slice(0, 30);
-    await env.CHOP.put(`fav:${id}`, when, { metadata: { at: when } });
-  } else {
-    await env.CHOP.delete(`fav:${id}`);
-  }
+  await storeOf(env).setSaved(String(id), on, String(at || new Date().toISOString()).slice(0, 30));
   return true;
 }
 
@@ -473,24 +484,44 @@ export async function fetchTest(env, urls, deps = {}) {
   return out;
 }
 
+// ---------- read-only switch ----------
+
+// WRITES = "off" in wrangler.toml pauses every database write (store.js), for a storage incident or a migration.
+// Reads, the library and cook mode still work, and a lost device can still be unpaired.
+const PAUSED_MESSAGE = "Saving is paused on the server for now. Reading and cooking still work.";
+
+/** While paused, every /api call that is not a read (or an unpair) stops here, before any page fetch or AI call. */
+function pausedRefusal(request, url) {
+  if (request.method === "GET" || request.method === "HEAD") return null;
+  if (url.pathname === "/api/me" && request.method === "DELETE") return null;
+  if (url.pathname === "/api/admin/migrate") return null; // the move to D1 runs while the app is read-only
+  return err(503, PAUSED_MESSAGE, { kind: "read-only" });
+}
+
 // ---------- router ----------
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, rawEnv, ctx) {
+    const env = { ...rawEnv }; // storeOf() keeps this request's store on the copy
     const url = new URL(request.url);
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
-    if (url.pathname.startsWith("/art/")) return request.method === "GET" ? serveArt(env, url.pathname) : err(405, "Read only.");
+    if (url.pathname.startsWith("/art/")) return request.method === "GET" ? serveArt(storeOf(env), url.pathname) : err(405, "Read only.");
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     // Same-origin only: a browser sends Origin on cross-site requests; refuse any that is not ours.
     const origin = request.headers.get("origin");
     if (origin && origin !== url.origin) return err(403, "Cross-site requests are refused.");
+    if (writesPaused(rawEnv)) {
+      const refused = pausedRefusal(request, url);
+      if (refused) return refused;
+    }
     try {
       if (url.pathname === "/api/health") return json({ ok: true });
       if (url.pathname === "/api/pair" && request.method === "POST") return await handlePair(request, env);
       const device = await deviceFor(request, env);
       if (!device) return err(401, "This device is not paired.");
       if (url.pathname === "/api/me" && request.method === "DELETE") {
-        await env.CHOP.delete(device.key);
+        if (env.LEGACY_KV) await env.LEGACY_KV.delete(`dev:${device.id}`).catch(() => {}); // KV first: no window to come back
+        await storeOf(env).deleteDevice(device.id);
         return json({ unpaired: true });
       }
       if (url.pathname === "/api/me") {
@@ -501,13 +532,17 @@ export default {
       if (am && request.method === "POST") {
         if (am[2] === "hero") {
           if (!device.operator) return err(403, "Photo backfill runs from the laptop only.");
-          return json(await backfillHero(env, am[1]));
+          try {
+            return json(await backfillHero(env, am[1]));
+          } catch (e) {
+            if (e instanceof FetchRefused) return err(422, e.reason, { kind: "fetch" }); // the site refused the page
+            throw e;
+          }
         }
         // One drawing run per recipe at a time; it finishes even if the app goes to the background.
         const lock = `artlock:${am[1]}`;
-        if (await env.CHOP.get(lock)) return json({ id: am[1], busy: true, have: [], made: [], failed: [] });
-        await env.CHOP.put(lock, "1", { expirationTtl: 300 });
-        const run = artForRecipe(env, am[1]).finally(() => env.CHOP.delete(lock).catch(() => {}));
+        if (!(await storeOf(env).lock(lock, 300))) return json({ id: am[1], busy: true, have: [], made: [], failed: [] });
+        const run = artForRecipe(env, am[1]).finally(() => storeOf(env).clearFlag(lock).catch(() => {}));
         if (ctx && ctx.waitUntil) ctx.waitUntil(run.catch(() => {}));
         return json(await run);
       }
@@ -527,17 +562,12 @@ export default {
       const rm = url.pathname.match(/^\/api\/recipes\/([0-9a-f]{16})(\/checks|\/alt)?$/);
       if (rm) {
         const id = rm[1];
-        if (rm[2] === "/alt" && request.method === "GET") return json((await env.CHOP.get(`alt:${id}`, "json")) || { none: true });
-        const recipe = await env.CHOP.get(`recipe:${id}`, "json");
+        if (rm[2] === "/alt" && request.method === "GET") return json((await storeOf(env).alt(id)) || { none: true });
+        const recipe = await storeOf(env).recipe(id);
         if (!recipe) return err(404, "No such recipe.");
         if (!rm[2] && request.method === "GET") return json(recipe);
         if (!rm[2] && request.method === "DELETE") {
-          await env.CHOP.delete(`recipe:${id}`);
-          await env.CHOP.delete(`src:${id}`);
-          await env.CHOP.delete(`hero:${id}`);
-          if (heroKey(recipe.image)) await env.CHOP.delete(heroKey(recipe.image));
-          await setSaved(env, id, false);
-          await env.CHOP.put("recipes:index", JSON.stringify((await libraryIndex(env)).filter((r) => r.id !== id)));
+          await storeOf(env).deleteRecipe(id, heroToken(recipe.image));
           return json({ deleted: id });
         }
         if (!rm[2] && request.method === "PATCH") {
@@ -579,6 +609,18 @@ export default {
         const rows = await monthCosts(env);
         return json({ month: monthKey(), cap_usd: capUsd(env), spent_usd: rows.reduce((s, r) => s + (r.usd || 0), 0), rows });
       }
+      if (url.pathname === "/api/admin/migrate" && request.method === "POST") {
+        // The one-time move from Workers KV to D1. Only while the old namespace is bound, and only from the laptop.
+        if (!device.operator) return err(403, "The migration runs from the laptop only.");
+        if (!env.LEGACY_KV) return err(404, "No such endpoint.");
+        // Only while writes are paused: KV still holds what users deleted since, so a re-run with writes on
+        // would bring it back.
+        if (!writesPaused(rawEnv)) return err(409, "The migration runs only while writes are off (chopchop.py writes off).");
+        let body;
+        try { body = await request.json(); } catch { return err(400, "Send JSON."); }
+        if (!MIGRATE_STEPS.includes(body.step)) return err(400, `step must be one of ${MIGRATE_STEPS.join(", ")}`);
+        return json(await migrateStep(env, env.LEGACY_KV, env.DB, body.step, body.cursor ? String(body.cursor) : undefined));
+      }
       if (url.pathname === "/api/fetch-test" && request.method === "POST") {
         if (!device.operator) return err(403, "The fetch test runs from the laptop only.");
         const body = await request.json();
@@ -587,7 +629,10 @@ export default {
       return err(404, "No such endpoint.");
     } catch (e) {
       // Coarse errors only: never request bodies, internals or the key.
-      if (/free usage limit|limit exceeded for the day|daily limit/i.test(String(e && e.message))) {
+      if (e instanceof WritesPaused) {
+        return err(503, PAUSED_MESSAGE, { kind: "read-only" });
+      }
+      if (/free usage limit|limit exceeded for the day|daily limit|exceeded.*(rows|limit)/i.test(String(e && e.message))) {
         return err(503, "The server has used today's free storage writes. Reading still works; saving works again after 4 PM Pacific.");
       }
       return err(500, "Something went wrong on the server.");

@@ -21,6 +21,7 @@ button { cursor: pointer; background: none; border: 0; }
 
 /* ---------- shared pieces ---------- */
 .logo { font-family: var(--head); font-size: 40px; line-height: .95; letter-spacing: -1px; }
+.logo-mark { width: 44px; height: 44px; vertical-align: -6px; margin-right: 10px; border: var(--b); border-radius: 12px; box-shadow: 3px 3px 0 var(--ink); }
 .logo span { background: var(--red); border: var(--b); border-radius: 8px; padding: 0 6px; display: inline-block; transform: rotate(-2deg); box-shadow: 4px 4px 0 var(--ink); }
 .hero { position: relative; padding: 14px 4px 6px; }
 .tagline { font-weight: 500; margin-top: 12px; }

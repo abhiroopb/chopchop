@@ -2,8 +2,9 @@
   "name": "chopchop",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=22.5" },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --disable-warning=ExperimentalWarning test/*.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.18.0"

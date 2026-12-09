@@ -203,3 +203,84 @@ test("sanitize: an overnight wait is not a timer", async () => {
   const { MAX_TIMER_SEC } = await import("../public/js/core/recipe.js");
   assert.equal(MAX_TIMER_SEC, 21600);
 });
+
+test("temperatures: paired mentions, oven range only, and dropped ones are caught", async () => {
+  const { temperatureMentions, droppedTemperatures, validateRecipe } = await import("../public/js/core/recipe.js");
+  assert.deepEqual(temperatureMentions("Heat your oven to 325°F (160°C). Chill below 40°F. Cool 10 degrees."), [[325, 160]]);
+  assert.deepEqual(temperatureMentions("Preheat to 200C, then 350 degrees F, then 400 F."), [[200], [350], [400]]);
+  const recipe = {
+    ingredients: [{ id: "flour", name: "flour", qty: 1, unit: "cup", source_text: "1 cup flour" }],
+    steps: [{ text: "Bake {flour} until set.", cue: null, tips: [], ingredients: [{ ref: "flour", qty: 1, unit: "cup", certain: true }] }],
+  };
+  const method = "Heat your oven to 325°F (160°C). Bake 12 minutes.";
+  assert.deepEqual(droppedTemperatures(recipe, method), ["325/160"]);
+  const v = validateRecipe(recipe, method);
+  assert.equal(v.ok, false);
+  assert.deepEqual(v.dropped_temps, ["325/160"]);
+  assert.equal(validateRecipe(recipe).ok, true, "without the source, nothing is judged against it");
+  recipe.steps[0].text = "Bake {flour} at 160°C until set.";
+  assert.deepEqual(droppedTemperatures(recipe, method), [], "either side of a pair counts");
+});
+
+test("repairAmounts: a fraction misread from its own line is put back, and step amounts follow", async () => {
+  const { repairAmounts } = await import("../public/js/core/recipe.js");
+  const r = {
+    ingredients: [
+      { id: "caster-sugar", qty: 2, unit: "cup", source_text: "2/3 cups caster sugar ((superfine sugar), do not cut down)" },
+      { id: "butter", qty: 113, unit: "g", source_text: "1/2 cup (113 g) butter" },
+      { id: "flour", qty: 1.5, unit: "cup", source_text: "1 1/2 cups flour" },
+    ],
+    steps: [
+      { ingredients: [{ ref: "caster-sugar", qty: 2, unit: "cup", certain: false }] },
+      { ingredients: [{ ref: "butter", qty: 113, unit: "g", certain: true }, { ref: "flour", qty: 1, unit: "cup", certain: true }] },
+      { ingredients: [{ ref: "flour", qty: 0.5, unit: "cup", certain: true }] },
+    ],
+  };
+  const fixed = repairAmounts(r);
+  assert.deepEqual(fixed.map((f) => f.ref), ["caster-sugar"]);
+  assert.ok(Math.abs(r.ingredients[0].qty - 2 / 3) < 1e-9);
+  assert.ok(Math.abs(r.steps[0].ingredients[0].qty - 2 / 3) < 1e-9);
+  assert.equal(r.ingredients[1].qty, 113, "a deliberate second-system amount (grams here) is left alone");
+  assert.equal(r.ingredients[2].qty, 1.5);
+});
+
+test("fixTimerRanges: a short-end timer gets the long end of the source's range", async () => {
+  const { fixTimerRanges } = await import("../public/js/core/recipe.js");
+  const r = { steps: [{ timer_sec: 3300 }, { timer_sec: 600 }, { timer_sec: null }] };
+  assert.equal(fixTimerRanges(r, "Bake 55-60 minutes, until a toothpick comes out clean. Rest 10 minutes."), 1);
+  assert.deepEqual(r.steps.map((s) => s.timer_sec), [3600, 600, null]);
+  const r3 = { steps: [{ timer_sec: 900, text: "Bake until golden." }, { timer_sec: 120, text: "Saute for 2 minutes." }] };
+  assert.equal(fixTimerRanges(r3, "Heat the oven 15-20 minutes. Bake 12-15 minutes. Saute 2-3 minutes."), 0, "15 ends a range; the step states its time");
+  const r2 = { steps: [{ timer_sec: 3600 }] };
+  assert.equal(fixTimerRanges(r2, "Rise 1 to 2 hours."), 1);
+  assert.equal(r2.steps[0].timer_sec, 7200);
+});
+
+test("sanitize: a name that repeats its unit loses the repeat", () => {
+  const r = sanitizeRecipe({ title: "x", ingredients: [
+    { id: "garlic", name: "garlic cloves", qty: 5, unit: "clove" },
+    { id: "mint", name: "mint sprigs", qty: 5, unit: "sprig" },
+    { id: "cup", name: "cup", qty: 1, unit: "cup" },
+    { id: "flour", name: "bread flour", qty: 1, unit: "cup" },
+  ], steps: [] });
+  assert.deepEqual(r.ingredients.map((i) => i.name), ["garlic", "mint", "cup", "bread flour"]);
+});
+
+test("review cases: angles, ranges, fan pairs, plus lines, word times, plural names", async () => {
+  const { temperatureMentions, droppedTemperatures, repairAmounts, fixTimerRanges } = await import("../public/js/core/recipe.js");
+  assert.deepEqual(temperatureMentions("Rotate the pan 180 degrees halfway. Turn the dough 90 degrees."), []);
+  assert.deepEqual(temperatureMentions("Preheat the oven to 180 degrees."), [[180]]);
+  assert.deepEqual(temperatureMentions("Bake at 350-375°F."), [[350, 375]]);
+  assert.deepEqual(temperatureMentions("Heat to 180C (160C fan) / 350F."), [[180, 160, 350]]);
+  const r = { steps: [{ text: "Bake at 350°F, rotating the pan.", cue: null, tips: [] }] };
+  assert.deepEqual(droppedTemperatures(r, "Bake at 350°F, rotating the pan 180 degrees halfway."), []);
+  const plus = { ingredients: [{ id: "flour", qty: 1.125, unit: "cup", source_text: "1 cup plus 2 tablespoons flour" }], steps: [] };
+  assert.deepEqual(repairAmounts(plus), []);
+  assert.equal(plus.ingredients[0].qty, 1.125);
+  const words = { steps: [{ timer_sec: 3600 }, { timer_sec: 3600 }] };
+  assert.equal(fixTimerRanges(words, "Simmer 1-2 hours. Chill for an hour."), 0);
+  const two = { steps: [{ timer_sec: 600 }, { timer_sec: 600 }] };
+  assert.equal(fixTimerRanges(two, "Rest 10-15 minutes."), 0, "two steps share the timer, so neither is guessed at");
+  const s = sanitizeRecipe({ title: "x", ingredients: [{ id: "pb", name: "mini peanut butter cups", qty: 1, unit: "cup" }], steps: [] });
+  assert.equal(s.ingredients[0].name, "mini peanut butter cups");
+});

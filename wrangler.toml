@@ -1,4 +1,4 @@
-# Chop Chop Worker. Fill in the KV id and your workers.dev host, then `npx wrangler deploy` (see README).
+# Chop Chop Worker. Fill in the D1 database id and your workers.dev host, then `npx wrangler deploy` (see README).
 name = "chopchop"
 main = "src/worker.js"
 compatibility_date = "2026-10-01"
@@ -15,13 +15,21 @@ not_found_handling = "single-page-application"
 [vars]
 OWN_HOST = "chopchop.YOUR-SUBDOMAIN.workers.dev"
 MONTHLY_CAP_USD = "20"
+# Read-only switch: "off" pauses every database write except unpairing (for a storage incident or a migration).
+# Set it with: python3 scripts/chopchop.py writes on|off
+WRITES = "on"
 # The Android release key's certificate SHA-256 (apksigner verify --print-certs), for App Links. Public by design.
 ANDROID_CERT_SHA256 = "1a0934adb147986363cf8a9c9c797e6744595b5c3fbe51a932f84f4a72bcc661"
 ANDROID_PACKAGE = "io.github.abhiroopb.chopchop"
 
-[[kv_namespaces]]
-binding = "CHOP"
-id = "YOUR_KV_NAMESPACE_ID"
+# Everything Chop Chop stores lives in D1 (schema.sql): its free plan allows 100,000 row writes a day per database,
+# with no card on file, and none of it is shared with Workers KV or any other Worker.
+[[d1_databases]]
+binding = "DB"
+database_name = "chopchop"
+database_id = "YOUR_D1_DATABASE_ID"
+
+# The old Workers KV namespace "chopchop" is no longer bound: the move to D1 finished on Dec 9 2026.
 
 [observability]
 enabled = false

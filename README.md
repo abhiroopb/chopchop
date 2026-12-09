@@ -1,3 +1,5 @@
+<img src="public/icons/icon-192.png" width="96" height="96" alt="Chop Chop logo: a cleaver chopping onto a board">
+
 # Chop Chop
 
 Paste any recipe link. Cook it one step at a time.
@@ -34,7 +36,9 @@ pan, and the screen kept awake until you finish. It runs as a web app on any pho
 
 ## How it is built
 
-- A Cloudflare Worker (`src/`) serves the app and its small API. Recipes, devices and the cost log live in Workers KV.
+- A Cloudflare Worker (`src/`) serves the app and its small API. Everything it keeps (recipes, devices, the cost log,
+  the picture library and recipe photos) lives in one Cloudflare D1 database (`schema.sql`), which Cloudflare's free plan
+  covers with no card on file.
 - The web app (`public/`) is plain JavaScript with a service worker, so saved recipes open offline.
 - The rewrite uses Claude Haiku 5.5 first and moves to Claude Sonnet 5.5 only when the validator rejects the result.
 - The Worker enforces a hard monthly AI budget (`MONTHLY_CAP_USD`, default $20) before every model call.
@@ -72,14 +76,15 @@ device and expires within hours.
 
 ## Run your own
 
-You need Node 20+, a Cloudflare account and an Anthropic API key.
+You need Node 22.5+ (the tests use Node's built-in SQLite), a Cloudflare account and an Anthropic API key.
 
 ```sh
 npm install
 npm test
 
 npx wrangler login
-npx wrangler kv namespace create chopchop       # put the id it prints in wrangler.toml
+npx wrangler d1 create chopchop                 # put the database_id it prints in wrangler.toml
+npx wrangler d1 execute DB --remote --file schema.sql
 # set OWN_HOST in wrangler.toml to chopchop.<your-subdomain>.workers.dev
 npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler deploy
@@ -108,13 +113,32 @@ The build needs no Gradle: an Android SDK with build-tools 35.0.0 and platform a
 
 Fifty real recipes from 29 sites, spread across cuisines, baking and cooking, metric and imperial, and short and long
 recipes. Claude Haiku 5.5 grades each rewrite against its source for amounts, steps, times and temperatures, and
-clarity (1 to 5 each), and Claude Sonnet 5.5 regrades every sixth one to check the grader. A deterministic lint checks
+clarity (1 to 5 each). With `--sonnet`, Claude Sonnet 5.5 also regrades every sixth one to check the grader. A deterministic lint checks
 the rendering (long steps, timers missing from timed steps, items in the pan before any step adds them).
 
 First run, Dec 8 2026: 46 of 50 graded (two sites refused the Worker and two pages could not be read). 3 pass, 29 minor, 14 fail. Mean scores: amounts
 3.5, steps 3.7, times and temperatures 3.8, clarity 3.0. The run cost $0.97. The failures it found (a 480-minute soak
 timer, cups converted to grams, a dropped "optional", a stock used twice) are fixed in the rewrite prompt and the
 validator, and the grader was tightened after it marked the app's own amount chips as clarity problems.
+
+Second run, Dec 9 2026, after those fixes, with Haiku grading alone: 45 of 50 graded (four pages refused the Worker
+and one could not be read). 12 pass, 26 minor, 7 fail. Mean scores: amounts 4.0, steps 4.1, times and temperatures
+4.2, clarity 3.5. The imports and grading cost $0.99. The seven failures are a dropped oven temperature, a dropped
+2-hour chill, 2/3 cup of sugar written as 2 cups, a sauce amount that differs between the list and the step, toppings
+placed after the bake, a bake timer set to the short end of its range, and one grader complaint about a repeated
+ingredient name.
+
+Third run, Dec 9 2026, on those seven only. The import now catches an oven temperature the rewrite dropped (and
+retries with Claude Sonnet 5.5), puts back an amount the model misread from its own ingredient line (2/3 cup read as
+2), moves a timer to the long end of a range the recipe states, starts the page-text window at the recipe rather than
+a reader's comment, and stops a unit repeating in a name ("5 clove garlic cloves"). Result: 2 pass, 2 minor, 3 fail.
+The oven temperature, the 2/3 cup and the bake timer are fixed. The three still failing lost whole steps or split an
+amount between two pizzas, which the checks do not catch yet. The rerun cost $0.19.
+
+## Logo and icons
+
+`brand/logo.svg` is the source for every icon. `node scripts/make_icons.mjs` rebuilds the web icons, favicon, Android
+launcher icon (adaptive layers and legacy PNGs) and `docs/social-preview.png` in a headless Chrome.
 
 ## Credits
 

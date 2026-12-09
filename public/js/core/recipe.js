@@ -374,7 +374,7 @@ export function stubRewrite(source) {
  * so cook mode would never show it. doubled: used more than 105% of the amount.
  * guessed: step amounts (numbers) the rewrite marked uncertain. A later mention with no amount is not a guess.
  */
-export function validateRecipe(recipe) {
+export function validateRecipe(recipe, sourceText = null) {
   const ids = new Set(recipe.ingredients.map((i) => i.id));
   const used = new Map();
   const unknownRefs = [];
@@ -417,8 +417,135 @@ export function validateRecipe(recipe) {
   const stray = recipe.steps.filter((step) => /[{}]/.test(String(step.text || "").replace(/\{[a-z0-9-]+\}/g, ""))).length;
   if (stray) placeholders.push(`stray braces in ${stray} step${stray > 1 ? "s" : ""}`);
   const empty = !recipe.steps.length || !recipe.ingredients.length;
-  const ok = !empty && !missing.length && !unplaced.length && !doubled.length && !unknownRefs.length && !placeholders.length;
-  return { ok, empty, missing, unplaced, doubled, guessed, changed, unknown_refs: unknownRefs, bad_placeholders: placeholders };
+  // dropped_temps: an oven or oil temperature the source states that no step, cue or tip carries. Only checked when
+  // the import passes the source text, so the cook's own edits are never judged against it.
+  const droppedTemps = sourceText ? droppedTemperatures(recipe, sourceText) : [];
+  const ok = !empty && !missing.length && !unplaced.length && !doubled.length && !unknownRefs.length && !placeholders.length && !droppedTemps.length;
+  return { ok, empty, missing, unplaced, doubled, guessed, changed, unknown_refs: unknownRefs, bad_placeholders: placeholders, dropped_temps: droppedTemps };
+}
+
+// ---------- checks and repairs against the source ----------
+
+/** The method text an import is checked against: the structured steps, or the start of a plain page's text. */
+export function sourceMethodText(source, pageText = null) {
+  if (pageText) {
+    // The window starts just before the ingredients. Readers' comments come later and carry their own temperatures.
+    const text = String(pageText).slice(0, 15000);
+    const cut = text.slice(1500).search(/\n\s*(?:\d+\s+)?(?:comments?|reviews?|responses?|leave a (?:comment|reply|review)|reader interactions)\b/i);
+    return cut >= 0 ? text.slice(0, 1500 + cut) : text;
+  }
+  return (source?.instructions || []).join("\n");
+}
+
+// "325°F", "160 °C", "350 degrees F", "200C", "400 F", "350-375°F". A bare number never counts, and a number with only
+// a degree sign or "degrees" counts only after an oven or oil word, so "rotate the pan 180 degrees" is not a temperature.
+const TEMP = /(?:(\d{2,3})\s*(?:-|–|—|to)\s*)?(\d{2,3})\s*(°|º|˚|degrees?\b)?\s*(F|C)?\b(?!\w)/gi;
+const HEAT_WORD = /\b(?:oven|preheat|heat|bake|baking|roast|broil|grill|fry|frying|oil|thermometer|temperature|internal|reaches?|registers?)\b/i;
+
+/** Each temperature mention in the text, with its conversion or range when the text joins them ("325°F (160°C)"). */
+export function temperatureMentions(text) {
+  const src = String(text || "");
+  const hits = [];
+  for (const m of src.matchAll(TEMP)) {
+    const unit = (m[4] || "").toUpperCase();
+    if (!unit && !m[3]) continue;
+    const before = src.slice(Math.max(0, m.index - 40), m.index);
+    if (!unit && (!HEAT_WORD.test(before) || /\b(?:rotat\w*|turn\w*|tilt\w*|angle|spin\w*|flip\w*)\b[^.]*$/i.test(before))) continue;
+    // Oven and frying range only: 90 to 290 C or 200 to 550 F. Skips "10 degrees cooler" and fridge temperatures.
+    const inRange = (n) => (unit === "C" ? n >= 90 && n <= 290 : unit === "F" ? n >= 200 && n <= 550 : n >= 90 && n <= 550);
+    const values = [m[1], m[2]].filter(Boolean).map(Number).filter(inRange);
+    if (values.length) hits.push({ values, at: m.index, end: m.index + m[0].length });
+  }
+  // One mention when a bracket, slash or "or" joins two numbers: "325°F (160°C)", "180C / 350F", "180C (160C fan) / 350F".
+  const JOIN = /^\s*(?:fan|convection|fan-forced)?\s*\)?\s*(?:\(|\/|\||or)?\s*\(?\s*$/i;
+  const mentions = [];
+  for (const h of hits) {
+    const last = mentions[mentions.length - 1];
+    const gap = last ? src.slice(last.end, h.at) : "";
+    if (last && gap.trim() && JOIN.test(gap)) { last.values.push(...h.values); last.end = h.end; }
+    else mentions.push({ values: [...h.values], end: h.end });
+  }
+  return mentions.map((m) => [...new Set(m.values)]);
+}
+
+/** Source temperature mentions that no part of the rewrite carries, as "325/160". */
+export function droppedTemperatures(recipe, sourceText) {
+  const written = (recipe.steps || []).map((s) => [s.text, s.cue, ...(s.tips || []).map((x) => x.text)].join(" ")).join(" ");
+  const have = new Set(temperatureMentions(written).flat());
+  const seen = new Set();
+  const dropped = [];
+  for (const values of temperatureMentions(sourceText)) {
+    const key = values.join("/");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!values.some((v) => have.has(v))) dropped.push(key);
+  }
+  return dropped;
+}
+
+/**
+ * Put back an amount the model misread from its own source line ("2/3 cups" written as 2 cups). Only when the line
+ * parses to the same unit, so a deliberate first-system choice or a count the parser cannot read is left alone.
+ * Step amounts for that ingredient scale with it. Returns the ids it repaired.
+ */
+export function repairAmounts(recipe) {
+  const repaired = [];
+  for (const ing of recipe.ingredients || []) {
+    if (typeof ing.qty !== "number" || !ing.source_text) continue;
+    // "1 cup plus 2 tbsp" or "1 cup + 2 tbsp" parses as the first part alone, so the model's sum is the right one.
+    if (/(?:\bplus\b|\+|\band\b)\s*\d/i.test(ing.source_text)) continue;
+    const p = parseIngredientLine(ing.source_text);
+    if (typeof p.qty !== "number" || !(p.qty > 0) || p.unit !== ing.unit) continue;
+    if (Math.abs(p.qty - ing.qty) <= Math.max(0.02 * p.qty, 1e-6)) continue;
+    const old = ing.qty;
+    ing.qty = p.qty;
+    const uses = (recipe.steps || []).flatMap((s) => (s.ingredients || []).filter((x) => x.ref === ing.id && typeof x.qty === "number"));
+    if (uses.length === 1) {
+      uses[0].qty = p.qty;
+    } else if (old > 0) {
+      for (const u of uses) { u.qty = Math.round((u.qty * p.qty / old) * 1000) / 1000; u.certain = false; }
+    }
+    repaired.push({ ref: ing.id, from: old, to: p.qty });
+  }
+  return repaired;
+}
+
+/**
+ * A timer set to the short end of a range the source states ("55 to 60 minutes") gets the long end, as the prompt
+ * asks. Strict, because a short time often belongs to another step: only when the step's own words state no time,
+ * exactly one source range starts at that time, no range ends at it, the source never states that time on
+ * its own (in digits or words), and no other step has the same timer.
+ */
+export function fixTimerRanges(recipe, sourceText) {
+  const src = String(sourceText || "");
+  const UNIT = "(min|minutes?|mins|hours?|hrs?)\\b";
+  const secs = (n, u) => Number(n) * (/^h/i.test(u) ? 3600 : 60);
+  const ranges = new Map();
+  const ends = new Set();
+  const RANGE = new RegExp(`(\\d{1,3})\\s*(?:-|–|—|to)\\s*(\\d{1,3})\\s*${UNIT}`, "gi");
+  for (const m of src.matchAll(RANGE)) {
+    const a = secs(m[1], m[3]);
+    const b = secs(m[2], m[3]);
+    if (b > a && b <= MAX_TIMER_SEC) { ranges.set(a, [...(ranges.get(a) || []), b]); ends.add(b); }
+  }
+  const plain = new Set();
+  const rest = src.replace(RANGE, " ");
+  for (const m of rest.matchAll(new RegExp(`(\\d{1,3})\\s*${UNIT}`, "gi"))) plain.add(secs(m[1], m[2]));
+  if (/\b(?:an|one|1) (?:hour|hr)\b/i.test(rest)) plain.add(3600);
+  if (/\bhalf an? hour\b/i.test(rest)) plain.add(1800);
+  if (/\b(?:a|one) minute\b/i.test(rest)) plain.add(60);
+  const count = new Map();
+  for (const s of recipe.steps || []) if (s.timer_sec) count.set(s.timer_sec, (count.get(s.timer_sec) || 0) + 1);
+  const statesTime = new RegExp(`\\d\\s*${UNIT}|\\b(?:an?|one|half an?) (?:hour|minute)`, "i");
+  let fixed = 0;
+  for (const s of recipe.steps || []) {
+    const long = ranges.get(s.timer_sec);
+    if (!s.timer_sec || !long || long.length !== 1 || plain.has(s.timer_sec) || ends.has(s.timer_sec) || count.get(s.timer_sec) !== 1) continue;
+    if (statesTime.test(`${s.text || ""} ${s.cue || ""}`)) continue;
+    s.timer_sec = long[0];
+    fixed += 1;
+  }
+  return fixed;
 }
 
 /** "Cook 113 g of {butter}" -> "Cook {butter}": the chip already shows the amount, so a written one doubles it. */
@@ -429,8 +556,14 @@ export function dropAmountBeforePlaceholder(text) {
 /** Make a model or stub result safe to render: plain text only, known refs, clamped numbers. */
 export function sanitizeRecipe(raw) {
   const clean = (s, max = 600) => String(s ?? "").replace(/[<>]/g, "").replace(/https?:\/\/\S+/gi, "").slice(0, max);
+  // "garlic cloves" with unit "clove" would read "5 clove garlic cloves": the unit already says it.
+  const noUnitWord = (name, unit) => {
+    if (unit !== "clove" && unit !== "sprig") return name; // "peanut butter cups" and "mozzarella sticks" keep their word
+    const out = name.replace(new RegExp(`\\s+${unit}(?:e?s)?$`, "i"), "");
+    return out.trim() ? out : name;
+  };
   const ingredients = (raw.ingredients || []).slice(0, 80).map((i) => ({
-    id: slug(i.id), name: clean(i.name, 120), qty: Number.isFinite(i.qty) && i.qty >= 0 && i.qty < 100000 ? i.qty : null,
+    id: slug(i.id), name: noUnitWord(clean(i.name, 120), UNITS.includes(i.unit) ? i.unit : ""), qty: Number.isFinite(i.qty) && i.qty >= 0 && i.qty < 100000 ? i.qty : null,
     unit: UNITS.includes(i.unit) ? i.unit : "", note: clean(i.note, 160), source_text: clean(i.source_text, 200),
     category: CATEGORIES.includes(i.category) ? i.category : categorize(i.name),
   }));

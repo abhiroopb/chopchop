@@ -409,7 +409,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function logo() {
-  return `<div class="logo">Chop <span>Chop</span></div>`;
+  return `<div class="logo"><img class="logo-mark" src="/icons/logo.svg" alt="" width="44" height="44">Chop <span>Chop</span></div>`;
 }
 
 async function renderLibrary(message = "", tab = "all") {

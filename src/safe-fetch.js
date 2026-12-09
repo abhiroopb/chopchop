@@ -133,12 +133,13 @@ export async function safeFetch(raw, { ownHost = "", fetchImpl = fetch, timeoutM
   }
 }
 
-export const MAX_IMAGE_BYTES = 1536 * 1024;
+// 1.4 MB: as base64 that stays under D1's 2 MB row limit (store.js PHOTO_MAX_BASE64).
+export const MAX_IMAGE_BYTES = 1400 * 1024;
 const IMAGE_TYPES = /^image\/(jpeg|png|webp|avif|gif)$/i;
 
 /**
  * Fetch the recipe's own photo with the same address rules as pages. Raster images only (never SVG, which can
- * carry script), at most 1.5 MB. Returns {bytes, type}.
+ * carry script), at most 1.4 MB. Returns {bytes, type}.
  */
 export async function fetchImage(raw, { ownHost = "", fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
   let url = checkUrl(raw, ownHost);
@@ -162,7 +163,7 @@ export async function fetchImage(raw, { ownHost = "", fetchImpl = fetch, timeout
       if (res.status >= 400) throw new FetchRefused(`the image answered ${res.status}`, res.status);
       const type = (res.headers.get("content-type") || "").split(";")[0].trim();
       if (!IMAGE_TYPES.test(type)) throw new FetchRefused(`not a photo (${type || "no type"})`, res.status);
-      if (Number(res.headers.get("content-length") || 0) > MAX_IMAGE_BYTES) throw new FetchRefused("image larger than 1.5 MB");
+      if (Number(res.headers.get("content-length") || 0) > MAX_IMAGE_BYTES) throw new FetchRefused("image larger than 1.4 MB");
       return { bytes: await readBytes(res, MAX_IMAGE_BYTES), type: type.toLowerCase() };
     }
     throw new FetchRefused("too many redirects");
@@ -208,15 +209,25 @@ export function pageText(html, max = 30000) {
 }
 
 const AMOUNT_LINE = /^\s*(?:[-•▢]\s*)?(?:\d|[¼-¾⅓-⅞]|one |two |a pinch|pinch)/i;
+const STEP_LINE = /^\s*(?:step\s*)?\d+\s*[.):]\s+[A-Za-z]/i; // "1. Whisk the eggs" is a method step, not an amount
 
-/** Index of the "ingredients" mention with the most lines that start with an amount in the 2,500 characters after it. */
+/**
+ * Where the recipe's ingredient list starts: the earliest block of amount lines at least half as dense as the densest
+ * one. Candidates are every "ingredients" mention and every amount line, since some recipe cards have no heading.
+ * Earliest wins because a recipe comes before its comments, and readers often post their own amount lists there.
+ */
 export function bestIngredientsAt(text) {
-  let best = -1;
-  let bestScore = -1;
-  for (const m of text.matchAll(/\bingredients\b/gi)) {
-    const lines = text.slice(m.index, m.index + 2500).split("\n");
-    const score = lines.filter((l) => AMOUNT_LINE.test(l)).length;
-    if (score > bestScore) { best = m.index; bestScore = score; }
+  const isAmount = (l) => AMOUNT_LINE.test(l) && !STEP_LINE.test(l);
+  const score = (at) => text.slice(at, at + 2500).split("\n").filter(isAmount).length;
+  const starts = [...text.matchAll(/\bingredients\b/gi)].map((m) => m.index);
+  let at = 0;
+  for (const line of text.split("\n")) {
+    if (isAmount(line)) starts.push(at);
+    at += line.length + 1;
   }
-  return best;
+  const scored = [...new Set(starts)].sort((a, b) => a - b).map((i) => [i, score(i)]);
+  const top = Math.max(0, ...scored.map(([, s]) => s));
+  if (top < 3) return text.search(/\bingredients\b/i); // a list written "Flour, 2 cups": the heading is the best guess
+  const enough = Math.max(Math.min(4, top), Math.ceil(top * 0.5));
+  return scored.find(([, s]) => s >= enough)[0];
 }
