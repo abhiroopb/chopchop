@@ -1,4 +1,4 @@
-<img src="public/icons/icon-192.png" width="96" height="96" alt="Chop Chop logo: a cleaver chopping onto a board">
+<img src="public/icons/icon-192.png" width="96" height="96" alt="Chop Chop logo: a steaming pot with a lid, on violet">
 
 # Chop Chop
 
@@ -134,6 +134,14 @@ retries with Claude Sonnet 5.5), puts back an amount the model misread from its 
 a reader's comment, and stops a unit repeating in a name ("5 clove garlic cloves"). Result: 2 pass, 2 minor, 3 fail.
 The oven temperature, the 2/3 cup and the bake timer are fixed. The three still failing lost whole steps or split an
 amount between two pizzas, which the checks do not catch yet. The rerun cost $0.19.
+
+Fourth run, Dec 9 2026, on those three. The validator now compares step coverage: a source method step that no run
+of rewrite steps carries counts as left out (storage notes, serving ideas, tips and first-person asides are never
+judged). It also flags an ingredient whose step amounts add up to well under its total, converts step units before
+adding them up, ignores ingredient lines that are only notes, and clears an amount the model gave a line that has
+none. The Sonnet retry is told which method steps and ingredient lines the first rewrite missed, by number only. Over
+the stored library this changes the verdict only on recipes with real losses. Result: Pavlova Bombs pass (Haiku
+alone), pizza dough and focaccia minor. The rerun cost $0.29.
 
 ## Logo and icons
 

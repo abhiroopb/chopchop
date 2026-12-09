@@ -1,5 +1,5 @@
 // Chop Chop service worker: caches the app shell so saved recipes open offline. Never caches /api.
-const VERSION = "chopchop-v5";
+const VERSION = "chopchop-v6";
 const SHELL = [
   "/", "/styles.css", "/manifest.webmanifest",
   "/js/app.js", "/js/art.js", "/js/demo.js", "/js/core/parse.js", "/js/core/units.js", "/js/core/recipe.js", "/js/core/artkeys.js",

@@ -1,7 +1,7 @@
 // Chop Chop recipe core: the step format, JSON-LD normalising, the stub rewrite and the amount validator.
 import {
   ACTIONS, UNITS, VESSELS, detectAction, detectCue, detectVessel, keyWords, parseIngredientLine, parseTimerSec,
-  slug, splitSentences,
+  singular, slug, splitSentences,
 } from "./parse.js";
 
 // A cook-mode timer is for active cooking. A wait longer than this (an overnight soak or rise) stays a cue, not a timer.
@@ -374,17 +374,25 @@ export function stubRewrite(source) {
  * so cook mode would never show it. doubled: used more than 105% of the amount.
  * guessed: step amounts (numbers) the rewrite marked uncertain. A later mention with no amount is not a guess.
  */
-export function validateRecipe(recipe, sourceText = null) {
+export function validateRecipe(recipe, sourceText = null, sourceSteps = null) {
   const ids = new Set(recipe.ingredients.map((i) => i.id));
+  const units = new Map(recipe.ingredients.map((i) => [i.id, i.unit || ""]));
   const used = new Map();
   const unknownRefs = [];
   const guessed = [];
   recipe.steps.forEach((step, n) => {
     for (const si of step.ingredients || []) {
       if (!ids.has(si.ref)) { unknownRefs.push(si.ref); continue; }
-      const entry = used.get(si.ref) || { qty: 0, count: 0, numbers: 0 };
+      const entry = used.get(si.ref) || { qty: 0, count: 0, numbers: 0, mixed: false };
       entry.count += 1;
-      if (typeof si.qty === "number") { entry.qty += si.qty; entry.numbers += 1; }
+      // A step amount in another unit of the same kind ("2 tsp" of an oil listed in tbsp) counts in the list's unit.
+      // One that cannot convert (1.5 lb of thighs listed as 4) makes the sum meaningless, so that ingredient is not summed.
+      if (typeof si.qty === "number") {
+        const to = units.get(si.ref);
+        if (si.unit && si.unit !== to && !sameKind(si.unit, to)) entry.mixed = true;
+        entry.qty += inUnit(si.qty, si.unit, to);
+        entry.numbers += 1;
+      }
       used.set(si.ref, entry);
       if (!si.certain && typeof si.qty === "number") guessed.push({ step: n + 1, ref: si.ref });
     }
@@ -392,11 +400,15 @@ export function validateRecipe(recipe, sourceText = null) {
   const missing = [];
   const unplaced = [];
   const doubled = [];
+  const short = [];
   for (const ing of recipe.ingredients) {
     const u = used.get(ing.id);
-    if (!u) { missing.push(ing.id); continue; }
+    if (!u) { if (!isNoteLine(ing)) missing.push(ing.id); continue; }
     if (typeof ing.qty === "number" && ing.qty > 0 && !u.numbers) unplaced.push(ing.id);
-    if (typeof ing.qty === "number" && ing.qty > 0 && u.qty > ing.qty * 1.05 + 1e-9) doubled.push(ing.id);
+    if (typeof ing.qty === "number" && ing.qty > 0 && !u.mixed && u.qty > ing.qty * 1.05 + 1e-9) doubled.push(ing.id);
+    // short: the steps use well under the listed total, as when the method makes one of two pizzas and never says so.
+    // A use with no amount ("adjust with more fish sauce") may hold the rest, so only all-number uses are judged.
+    if (typeof ing.qty === "number" && ing.qty > 0 && u.numbers && u.numbers === u.count && !u.mixed && u.qty < ing.qty * 0.9 - 1e-9) short.push(ing.id);
   }
   // changed: the amount or unit differs from what the ingredient's own source line says (a silent conversion,
   // a dropped range end, a wrong number). Only when the line parses to a known unit, to keep false alarms rare.
@@ -420,8 +432,99 @@ export function validateRecipe(recipe, sourceText = null) {
   // dropped_temps: an oven or oil temperature the source states that no step, cue or tip carries. Only checked when
   // the import passes the source text, so the cook's own edits are never judged against it.
   const droppedTemps = sourceText ? droppedTemperatures(recipe, sourceText) : [];
-  const ok = !empty && !missing.length && !unplaced.length && !doubled.length && !unknownRefs.length && !placeholders.length && !droppedTemps.length;
-  return { ok, empty, missing, unplaced, doubled, guessed, changed, unknown_refs: unknownRefs, bad_placeholders: placeholders, dropped_temps: droppedTemps };
+  // uncovered_steps: source method steps (1-based) that no run of rewrite steps carries. Structured sources only.
+  const uncovered = sourceSteps ? uncoveredSteps(recipe, sourceSteps) : [];
+  const ok = !empty && !missing.length && !unplaced.length && !doubled.length && !short.length && !unknownRefs.length
+    && !placeholders.length && !droppedTemps.length && !uncovered.length;
+  return { ok, empty, missing, unplaced, doubled, short, guessed, changed, unknown_refs: unknownRefs, bad_placeholders: placeholders, dropped_temps: droppedTemps, uncovered_steps: uncovered };
+}
+
+const ML_PER = { tsp: 4.93, tbsp: 14.79, cup: 236.6, ml: 1, l: 1000, floz: 29.57 };
+const G_PER = { g: 1, kg: 1000, oz: 28.35, lb: 453.6 };
+
+/** qty in unit `from`, expressed in unit `to` when both are volumes or both weights; otherwise unchanged. */
+export function inUnit(qty, from, to) {
+  if (!from || !to || from === to) return qty;
+  for (const table of [ML_PER, G_PER]) if (table[from] && table[to]) return (qty * table[from]) / table[to];
+  return qty;
+}
+
+/** Both volumes or both weights, so one converts to the other. */
+function sameKind(a, b) {
+  return [ML_PER, G_PER].some((t) => t[a] && t[b]);
+}
+
+/** An ingredient line that is a note, not something to cook with: "(See in post for other options)", "Option to stabilise". */
+function isNoteLine(ing) {
+  return ing.qty === null && !ing.unit && /^\s*(?:\(|options?\b|see\b|notes?\b|for the\b.*:$)/i.test(ing.source_text || ing.name || "");
+}
+
+// ---------- source step coverage ----------
+
+const COVER_STOP = new Set(("the and a an of to in into on onto for with until then it is are be this that your you or as at by "
+  + "from if so all any each over about around before after while will should can may not no up out off well very just more "
+  + "some them they their its when once also too here there than what which who how but because using use our we my me see "
+  + "note notes video post below above recipe step steps proceed optional ok okay make sure").split(" "));
+const coverStems = (text) => new Set((String(text || "").toLowerCase().replace(/[’ʼ]/g, "'").match(/[a-z][a-z']{2,}/g) || [])
+  .filter((w) => !COVER_STOP.has(w)).map((w) => singular(w).slice(0, 5)));
+
+// A source step that is a note rather than a step: storage, serving ideas, variants, a question.
+const NOTE_STEP = /^\s*(?:serve\b|gather\b|cover and store\b|optional\b|if\b|want\b|looking\b|for (?:a|an|added|the|more)\b|to make\b|tips?\b|notes?\b|stor(?:e|age)\b|make[- ]ahead\b|freez|leftover|try\b|watch\b|bake it better|don.t have|other\b|recipe\b|nutrition)/i;
+
+/**
+ * The cooking instructions in one source step: brackets, questions, first-person asides, tips and explanations taken
+ * out ("I suggest pepperoni...", "If you're new to bread...", "Flour is like a sponge..."). Empty for a note step.
+ */
+export function methodText(text) {
+  const s = String(text || "");
+  // A short heading ("Smash!", "Plate up -", "Cool:") is dropped before the note test, so "Smash! Serve immediately"
+  // reads as the serving note it is. The heading's words still count toward the step when it is a real step.
+  const body = s.replace(/^\s*[A-Za-z][\w &'’]{0,28}(?:!|:|\s[-–])\s+/, "");
+  if (NOTE_STEP.test(s) || NOTE_STEP.test(body) || /^[^.!]{0,120}\?/.test(s)) return "";
+  return s.replace(/\([^()]*\)/g, " ").split(/(?<=[.!?])\s+/)
+    .filter((x) => !/\?\s*$/.test(x)
+      && !/\b(?:I|I'm|I've|I'd|my|we|our|you'll find|recipe)\b/.test(x)
+      && !/^\s*(?:if you|tip|note|see|for (?:more|the best)|this is)\b/i.test(x)
+      && !/\b(?:airtight|leftovers?|store|stored|storage|freeze|freezer|keeps?\s+(?:for|up))\b/i.test(x)
+      && !/^\s*[A-Za-z]+(?: [a-z]+)? (?:is|are|can|will|may|tends?)\b/.test(x))
+    .join(" ");
+}
+
+/**
+ * Source method steps the rewrite left out, as 1-based numbers. A step counts as covered when some run of
+ * consecutive rewrite steps (three, or two per sentence for a step of six or more sentences) carries more than 35% of its words (ingredient placeholders read as their names), so a
+ * step split in two or reworded still passes. Steps with fewer than 5 words of method, or no cooking verb, are never
+ * judged, nor is a method of fewer than three steps.
+ * Calibrated on the 47-recipe library (Dec 9, 2026): it flags only Bibimbap's dropped vegetable and beef steps and
+ * Focaccia's garlic confit.
+ */
+export function uncoveredSteps(recipe, sourceSteps) {
+  const names = new Map((recipe.ingredients || []).map((i) => [i.id, i.name]));
+  const written = (recipe.steps || []).map((s) => coverStems([
+    String(s.text || "").replace(/\{([a-z0-9-]+)\}/g, (_, id) => `${names.get(id) || ""} ${id.replace(/-/g, " ")}`),
+    s.cue, ...(s.tips || []).map((t) => t.text),
+  ].join(" ")));
+  const out = [];
+  // A method that arrives as one or two long strings has no steps to compare.
+  if ((sourceSteps || []).length < 3) return out;
+  (sourceSteps || []).slice(0, 60).forEach((text, i) => {
+    const method = methodText(text);
+    const words = [...coverStems(method)];
+    // Advice with no cooking action ("use the lesser amount of water in summer") is never a dropped step.
+    if (words.length < 5 || detectAction(method) === "do") return;
+    // A paragraph-style step (six or more sentences) rewritten as many short ones needs a wider run: two rewrite steps
+    // per sentence. Shorter steps keep a run of three, or a dropped step whose nouns reappear in a one-line summary
+    // nearby (Focaccia's garlic confit beside "press the toppings of your choice") would pass.
+    const sentences = splitSentences(method).length;
+    const width = sentences >= 6 ? 2 * sentences : 3;
+    let best = 0;
+    for (let j = 0; j < Math.max(1, written.length); j++) {
+      const run = new Set(written.slice(j, j + width).flatMap((x) => [...x]));
+      best = Math.max(best, words.filter((w) => run.has(w)).length / words.length);
+    }
+    if (best <= 0.35) out.push(i + 1);
+  });
+  return out;
 }
 
 // ---------- checks and repairs against the source ----------
@@ -483,15 +586,31 @@ export function droppedTemperatures(recipe, sourceText) {
   return dropped;
 }
 
+const NUMBER_IN_LINE = /[0-9¼-¾⅐-⅞]|\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve|half|dozen|pinch|dash|handful|couple|few)\b/i;
+const withoutBrackets = (text) => {
+  let s = String(text || "").slice(0, 400);
+  for (let i = 0; i < 5; i++) { const next = s.replace(/\([^()]*\)/g, " "); if (next === s) break; s = next; }
+  return s;
+};
+
 /**
  * Put back an amount the model misread from its own source line ("2/3 cups" written as 2 cups). Only when the line
  * parses to the same unit, so a deliberate first-system choice or a count the parser cannot read is left alone.
- * Step amounts for that ingredient scale with it. Returns the ids it repaired.
+ * Step amounts for that ingredient scale with it. A line with no number at all loses an amount the model gave it.
+ * Returns what it repaired.
  */
 export function repairAmounts(recipe) {
   const repaired = [];
   for (const ing of recipe.ingredients || []) {
     if (typeof ing.qty !== "number" || !ing.source_text) continue;
+    // A line with no amount at all ("Raspberry Coulis", "Lemon Curd (uses the 3 leftover yolks)") keeps none: an
+    // amount there was made up from a step, and the steps' own amounts stay as they are.
+    if (!NUMBER_IN_LINE.test(withoutBrackets(ing.source_text))) {
+      repaired.push({ ref: ing.id, from: ing.qty, to: null });
+      ing.qty = null;
+      ing.unit = "";
+      continue;
+    }
     // "1 cup plus 2 tbsp" or "1 cup + 2 tbsp" parses as the first part alone, so the model's sum is the right one.
     if (/(?:\bplus\b|\+|\band\b)\s*\d/i.test(ing.source_text)) continue;
     const p = parseIngredientLine(ing.source_text);
@@ -549,8 +668,17 @@ export function fixTimerRanges(recipe, sourceText) {
 }
 
 /** "Cook 113 g of {butter}" -> "Cook {butter}": the chip already shows the amount, so a written one doubles it. */
+// One amount: "2", "1.5", "1/2", "1 1/2", "1½", "½". A range joins two: "2 - 3", "2 to 3".
+const AMT = "(?:\\d+\\s+\\d+\\/\\d+|\\d+(?:[.,/]\\d+)?(?:\\s?[¼-¾⅓-⅞])?|[¼-¾⅓-⅞])";
+const AMOUNT_BEFORE_PLACEHOLDER = new RegExp(
+  `(?:\\b(?:about|around|roughly|approximately)\\s+|~\\s*)?(?<![\\w.])${AMT}(?:\\s*(?:-|–|to)\\s*${AMT})?\\s?(?:g|kg|ml|l|oz|lb|cups?|tbsp|tsp|tablespoons?|teaspoons?|grams?)\\.?\\s+(?:of\\s+)?(?=\\{)`, "gi");
+
+/**
+ * "Cook 113 g of {butter}" -> "Cook {butter}": the chip already shows the amount, so a written one doubles it.
+ * A mixed number or a range goes whole ("about 1 1/2 tsp {coulis}" -> "{coulis}"), never leaving "about 1 {coulis}".
+ */
 export function dropAmountBeforePlaceholder(text) {
-  return String(text).replace(/\b\d+(?:[.,/]\d+)?(?:\s?[¼-¾⅓-⅞])?\s?(?:g|kg|ml|l|oz|lb|cups?|tbsp|tsp|tablespoons?|teaspoons?|grams?)\.?\s+(?:of\s+)?(?=\{)/gi, "");
+  return String(text).replace(AMOUNT_BEFORE_PLACEHOLDER, "");
 }
 
 /** Make a model or stub result safe to render: plain text only, known refs, clamped numbers. */

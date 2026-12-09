@@ -58,6 +58,9 @@ Ingredients
 
 Steps
 - One action per step. Split a sentence with two separate actions into two steps ("Dice the onion and heat the oil" becomes two). Keep the original order. Never add a step the recipe does not imply, except a short first step to preheat the oven when the recipe bakes and says so later.
+- Keep every method step. A recipe with several parts (a sauce, a filling, each vegetable for a bowl) keeps each part's preparation as its own steps. When the method offers alternatives with their own method (toppings of choice), keep each one as its own steps and say "if using". Skip only a summary of the whole method placed before the real steps, and notes on storage or serving ideas.
+- When the ingredient list makes more than the method shows at once (it makes two pizzas, two loaves), write each step for all of them ("Top each pizza with..."), so each ingredient's step amounts add up to its total.
+- The app shows each step amount beside the ingredient, as the amount for that step. When a step does the same thing to several items, give the total and say it is shared out: "Divide {raspberries} between the bombs", never "Top each bomb with {raspberries}", which reads as that many per bomb.
 - action: the closest verb from the list. Use "measure" for add, combine, mix in or place. Use "saute" for fry, brown, sear or cook in a pan. Use "rest" for cool, chill, rest or rise. Use "do" only when nothing fits.
 - text: one or two short sentences in plain words, the instruction first. Write each ingredient the step uses as its id in braces, exactly once, in place of its name: "Dice {onion} into pea-sized pieces." The app shows the amount there, so never write an amount or unit in the text ("Cook {butter}", not "Cook 113 g of {butter}"). Keep doneness cues and temperatures from the recipe: every oven or oil temperature goes in the text of the step that uses it, with both scales when the recipe gives both, and an internal temperature for doneness goes in that step's cue. No links, no markup.
 - ingredients: every ingredient the step uses, with the amount used in this step. Across all steps, each ingredient's amounts must add up to its total. When the recipe splits an ingredient ("half the butter", "the remaining sugar"), give each step its part and set certain to false. When you had to guess or convert an amount, set certain to false. A later mention of an ingredient already fully used (stir the onions you added earlier) lists it with qty null and certain true.
@@ -71,6 +74,17 @@ Also return servings (from the recipe, or null), gear (the pots, pans, tins and 
 
 const cut = (text, max) => String(text || "").slice(0, max);
 
+/** The structured source as the model sees it, before the overall cap. */
+function recipeData(source, steps = null) {
+  return {
+    title: cut(source.title, 200),
+    servings: source.servings,
+    yield: cut(source.yield_text, 100),
+    ingredient_lines: (source.ingredient_lines || []).slice(0, 80).map((l) => cut(l, 200)),
+    method: steps || (source.instructions || []).slice(0, 60).map((l) => cut(l, 1200)),
+  };
+}
+
 /** The <recipe> block sent to the model, capped at MAX_INPUT_CHARS. */
 export function userContent(source, pageText) {
   if (pageText) {
@@ -79,18 +93,47 @@ The page had no structured recipe data. Its visible text:
 ${cut(pageText, MAX_INPUT_CHARS - 200)}
 </recipe>`;
   }
-  const data = {
-    title: cut(source.title, 200),
-    servings: source.servings,
-    yield: cut(source.yield_text, 100),
-    ingredient_lines: (source.ingredient_lines || []).slice(0, 80).map((l) => cut(l, 200)),
-    method: (source.instructions || []).slice(0, 60).map((l) => cut(l, 1200)),
-  };
-  let text = JSON.stringify(data, null, 1);
+  let text = JSON.stringify(recipeData(source), null, 1);
   if (text.length > MAX_INPUT_CHARS - 40) text = text.slice(0, MAX_INPUT_CHARS - 40);
   return `<recipe>
 ${text}
 </recipe>`;
+}
+
+/**
+ * What the first rewrite got wrong, for the retry: method step numbers it left out and ingredient lines no step uses.
+ * Built only from the validator's own findings (step numbers, ingredient ids, temperatures), never from page text.
+ * Null when there is nothing to say.
+ */
+export function retryHint(validation, recipe = null, source = null) {
+  if (!validation) return null;
+  const lines = [];
+  // Ingredients are named only by their line number in the source's own list, found by matching the model's copy of
+  // the line. Ids are never sent: the model makes them from page text. A line with no match is only counted.
+  const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const srcLines = (source?.ingredient_lines || []).slice(0, 80).map((l) => norm(cut(l, 200)));
+  const ids = (list) => {
+    const found = [];
+    let other = 0;
+    for (const id of list) {
+      const ing = (recipe?.ingredients || []).find((i) => i.id === id);
+      const n = ing ? srcLines.indexOf(norm(ing.source_text)) : -1;
+      if (n >= 0) found.push(n + 1); else other += 1;
+    }
+    const parts = [];
+    if (found.length) parts.push(`ingredient line${found.length > 1 ? "s" : ""} ${[...new Set(found)].sort((a, b) => a - b).join(", ")}`);
+    if (other) parts.push(`${other} other ingredient${other > 1 ? "s" : ""}`);
+    return parts.join(" and ");
+  };
+  if ((validation.uncovered_steps || []).length) {
+    lines.push(`- It left out method step${validation.uncovered_steps.length > 1 ? "s" : ""} ${validation.uncovered_steps.join(", ")} (numbered from 1 in the method list). Keep every method step, including each optional topping or component.`);
+  }
+  if ((validation.missing || []).length) lines.push(`- No step used ${ids(validation.missing)}.`);
+  if ((validation.short || []).length) lines.push(`- The step amounts for ${ids(validation.short)} add up to less than the ingredient list gives. When the method makes one of several (two pizzas), write the steps for all of them so the amounts add up.`);
+  if ((validation.dropped_temps || []).length) lines.push(`- It dropped these oven or oil temperatures: ${validation.dropped_temps.map((t) => String(t).replace(/[^0-9/]/g, "")).join(", ")}.`);
+  if ((validation.doubled || []).length) lines.push(`- These ingredients are used more than the list gives: ${ids(validation.doubled)}.`);
+  if (!lines.length) return null;
+  return `A first rewrite of this recipe had these problems. Avoid them:\n${lines.join("\n")}`;
 }
 
 /** A short note on a failed response for the cost log: block types and the last characters of the text. */
@@ -100,13 +143,25 @@ export function diagnose(response) {
   return `${blocks} | ${text.slice(-160).replace(/\s+/g, " ")}`.slice(0, 300);
 }
 
+/**
+ * The method steps the model was shown, cut exactly as userContent cuts them: at most 60, each at 1,200 characters,
+ * and none past the input cap. The coverage check judges only these, never text the model never saw.
+ */
+export function shownSteps(source) {
+  const all = (source.instructions || []).slice(0, 60).map((l) => cut(l, 1200));
+  const fits = (k) => JSON.stringify(recipeData(source, all.slice(0, k)), null, 1).length <= MAX_INPUT_CHARS - 40;
+  let k = all.length;
+  while (k > 0 && !fits(k)) k -= 1;
+  return all.slice(0, k);
+}
+
 /** One rewrite call. Returns {recipe, validation, usage, usd, model, stop_reason} or throws. */
-export async function rewriteWithModel(client, model, source, pageText = null) {
+export async function rewriteWithModel(client, model, source, pageText = null, hint = null) {
   const params = {
     model,
     max_tokens: maxTokensFor(source, pageText),
     system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-    messages: [{ role: "user", content: userContent(source, pageText) }],
+    messages: [{ role: "user", content: userContent(source, pageText) + (hint ? `\n\n${hint}` : "") }],
     output_config: { effort: "low", format: { type: "json_schema", schema: RECIPE_SCHEMA } },
   };
   let response;
@@ -146,7 +201,7 @@ export async function rewriteWithModel(client, model, source, pageText = null) {
   const method = sourceMethodText(source, pageText);
   const repaired = repairAmounts(recipe);
   const timers = fixTimerRanges(recipe, method);
-  return { recipe, validation: validateRecipe(recipe, method), repaired, timers_fixed: timers, usage: response.usage, usd, model: usedModel, stop_reason: response.stop_reason };
+  return { recipe, validation: validateRecipe(recipe, method, pageText ? null : shownSteps(source)), repaired, timers_fixed: timers, usage: response.usage, usd, model: usedModel, stop_reason: response.stop_reason };
 }
 
 /** The Anthropic client, created only when a key is present. Dynamic import keeps tests free of the SDK. */

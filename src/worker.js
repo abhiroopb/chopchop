@@ -5,7 +5,7 @@ import { ensureArt, serveArt } from "./artlib.js";
 import { Store, WritesPaused } from "./store.js";
 import { DEVICES_MOVED, MIGRATE_STEPS, migrateStep } from "./migrate.js";
 import { recipeArtKeys } from "../public/js/core/artkeys.js";
-import { MODELS, maxTokensFor, makeClient, rewriteWithModel, userContent, worstCaseUsd } from "./ai.js";
+import { MODELS, maxTokensFor, makeClient, retryHint, rewriteWithModel, userContent, worstCaseUsd } from "./ai.js";
 import { judgeContent, judgeWithModel, judgeWorstCaseUsd } from "./judge.js";
 import { applyEdit, decodeEntities, findRecipeNode, imageOf, openChecks, sanitizeRecipe, sourceFromJsonLd, stubRewrite, validateRecipe } from "../public/js/core/recipe.js";
 
@@ -140,14 +140,14 @@ export function fitsUnderCap(spent, reserve, cap, headroom = HEADROOM_USD) {
  * One billed model call. A reservation row at the worst-case price is written first, so a call that is cut off,
  * times out or throws without usage still counts against the cap. The row is then replaced with the real cost.
  */
-async function meteredRewrite(env, client, model, purpose, source, text, meta) {
+async function meteredRewrite(env, client, model, purpose, source, text, meta, hint = null) {
   const store = storeOf(env);
   const { id, month, at } = newCost();
-  const reserve = worstCaseUsd(model, userContent(source, text).length, maxTokensFor(source, text));
+  const reserve = worstCaseUsd(model, userContent(source, text).length + (hint ? hint.length : 0), maxTokensFor(source, text));
   const base = { ...meta, model, purpose, month, at };
   await store.putCost(id, { ...base, usd: reserve, reserved: true });
   try {
-    const r = await rewriteWithModel(client, model, source, text);
+    const r = await rewriteWithModel(client, model, source, text, hint);
     const u = r.usage || {};
     await store.putCost(id, { ...base, model: r.model, usd: r.usd, in: u.input_tokens || 0, out: u.output_tokens || 0,
       cr: u.cache_read_input_tokens || 0, cw: u.cache_creation_input_tokens || 0, ok: r.validation.ok, empty: !!r.validation.empty });
@@ -204,7 +204,8 @@ async function importRateOk(env) {
 }
 
 const usable = (r) => r && !r.validation.empty;
-const problems = (v) => v.missing.length + (v.unplaced || []).length + v.doubled.length + v.unknown_refs.length + v.bad_placeholders.length + (v.dropped_temps || []).length;
+const problems = (v) => v.missing.length + (v.unplaced || []).length + v.doubled.length + (v.short || []).length + v.unknown_refs.length
+  + v.bad_placeholders.length + (v.dropped_temps || []).length + (v.uncovered_steps || []).length;
 
 /** A tip marked "from the recipe" keeps that label only when its words are in the source; otherwise it is an AI tip. */
 export function checkTipSources(recipe, source, text) {
@@ -276,7 +277,9 @@ export async function importRecipe(env, input, deps = {}) {
       const spentNow = await monthSpend(env);
       if (needsSonnet && fitsUnderCap(spentNow, worstCaseUsd(MODELS.sonnet, chars, outTokens), cap)) {
         try {
-          const better = await meteredRewrite(env, client, MODELS.sonnet, "escalation", source, text, meta);
+          // The retry is told what the first rewrite got wrong, from the validator's findings only.
+          const hint = usable(result) ? retryHint(result.validation, result.recipe, source) : null;
+          const better = await meteredRewrite(env, client, MODELS.sonnet, "escalation", source, text, meta, hint);
           if (usable(better) && (!usable(result) || better.validation.ok || problems(better.validation) < problems(result.validation))) result = better;
         } catch (e) {
           notes.push(`The stronger model also failed (${String(e.message).slice(0, 80)}).`);

@@ -284,3 +284,118 @@ test("review cases: angles, ranges, fan pairs, plus lines, word times, plural na
   const s = sanitizeRecipe({ title: "x", ingredients: [{ id: "pb", name: "mini peanut butter cups", qty: 1, unit: "cup" }], steps: [] });
   assert.equal(s.ingredients[0].name, "mini peanut butter cups");
 });
+
+test("coverage: a source step no run of rewrite steps carries is flagged; notes and split steps are not", async () => {
+  const { uncoveredSteps, methodText, validateRecipe } = await import("../public/js/core/recipe.js");
+  const source = [
+    "Mix Dry: Place flour, salt and yeast in a large bowl and mix well with a firm rubber spatula.",
+    "Bake for 25 - 30 minutes until the top is deep golden and lightly crisp.",
+    "Confit Garlic: Place garlic and oil in a small saucepan over medium heat. Once the oil becomes hot, turn down to low and leave for 10 minutes. Strain, cool, then press onto the dough.",
+    "Cover and store leftover bread at room temperature for up to 2 days, or freeze for a month.",
+    "Flour is like a sponge, so the water you need can vary. Use the lesser amount of water in summer when it is humid.",
+    "I suggest pepperoni, jalapeño slices or pesto. If you're new to bread, my video tutorial can help.",
+  ];
+  const recipe = {
+    ingredients: [{ id: "flour", name: "bread flour" }, { id: "salt", name: "salt" }, { id: "yeast", name: "yeast" }, { id: "garlic", name: "garlic" }],
+    steps: [
+      { text: "Place {flour}, {salt} and {yeast} in a large bowl.", cue: null, tips: [] },
+      { text: "Mix well with a firm rubber spatula.", cue: null, tips: [] },
+      { text: "Press {garlic} into the dough.", cue: null, tips: [] },
+      { text: "Bake until the top is deep golden.", cue: "lightly crisp, 25 to 30 minutes", tips: [] },
+    ],
+  };
+  assert.deepEqual(uncoveredSteps(recipe, source), [3]);
+  assert.equal(methodText(source[3]), "", "storage notes are not steps");
+  assert.ok(!/sponge/.test(methodText(source[4])), "explanations are dropped");
+  assert.equal(methodText(source[5]).trim(), "", "first-person asides and tips are dropped");
+  recipe.steps.splice(2, 0, { text: "Heat the oil in a small saucepan over medium heat, then turn down to low and poach {garlic} for 10 minutes.", cue: "The garlic should not sizzle.", tips: [] },
+    { text: "Strain and cool the garlic.", cue: null, tips: [] });
+  assert.deepEqual(uncoveredSteps(recipe, source), []);
+  // Only structured sources are judged, and only when the import passes them.
+  const full = { ingredients: [{ id: "x", name: "x", qty: null, unit: "" }], steps: [{ text: "Use {x}.", ingredients: [{ ref: "x", qty: null, certain: true }] }] };
+  assert.deepEqual(validateRecipe(full).uncovered_steps, []);
+  assert.equal(validateRecipe(full, null, source).ok, false);
+});
+
+test("amounts: step units convert before summing, short totals are caught, note lines are never missing", async () => {
+  const { validateRecipe, inUnit } = await import("../public/js/core/recipe.js");
+  assert.equal(Math.round(inUnit(3, "tsp", "tbsp") * 100) / 100, 1);
+  assert.equal(inUnit(2, "clove", "tbsp"), 2, "different kinds stay as written");
+  const ing = (id, qty, unit, source_text = "") => ({ id, name: id, qty, unit, source_text });
+  const use = (ref, qty, unit = "") => ({ ref, qty, unit, certain: true });
+  const r = {
+    ingredients: [ing("oil", 2, "tbsp"), ing("sauce", 250, "g"), ing("fish-sauce", 1.5, "tbsp"), ing("options", null, "", "(See in post for other options)"), ing("stabiliser", null, "", "Option to stabilise (Note 3)"), ing("coulis", null, "", "Raspberry Coulis")],
+    steps: [
+      { text: "Oil {oil} the bowl.", ingredients: [use("oil", 3, "tsp")] },
+      { text: "Drizzle {oil}.", ingredients: [use("oil", 1, "tbsp")] },
+      { text: "Spread {sauce}.", ingredients: [use("sauce", 125, "g")] },
+      { text: "Add {fish-sauce}.", ingredients: [use("fish-sauce", 1, "tbsp")] },
+      { text: "Adjust with more {fish-sauce}.", ingredients: [use("fish-sauce", null)] },
+    ],
+  };
+  const v = validateRecipe(r);
+  assert.deepEqual(v.doubled, [], "3 tsp + 1 tbsp is the 2 tbsp listed");
+  assert.deepEqual(v.short, ["sauce"], "half the sauce with no amount-less use left over");
+  assert.deepEqual(v.missing, ["coulis"], "note lines are not ingredients; a real one still counts");
+  assert.equal(v.ok, false);
+});
+
+test("amount strip takes mixed numbers, ranges and 'about' whole", async () => {
+  const { dropAmountBeforePlaceholder: d } = await import("../public/js/core/recipe.js");
+  assert.equal(d("Pipe about 1 1/2 tsp {coulis} in, then about 2 to 3 tsp {curd}."), "Pipe {coulis} in, then {curd}.");
+  assert.equal(d("Add 1½ cups {flour} and ½ cup {milk}."), "Add {flour} and {milk}.");
+  assert.equal(d("Add 2 - 3 tbsp {oil}."), "Add {oil}.");
+  assert.equal(d("Add the 2 {eggs}."), "Add the 2 {eggs}.", "a count with no unit stays");
+  assert.equal(d("Heat to 180 C. Add 250g {sauce}."), "Heat to 180 C. Add {sauce}.");
+});
+
+test("review fixes: split long steps, storage sentences, unconvertible units, steps the model never saw", async () => {
+  const { uncoveredSteps, validateRecipe } = await import("../public/js/core/recipe.js");
+  const { shownSteps, MAX_INPUT_CHARS } = await import("../src/ai.js");
+  const braise = "Heat the olive oil in a large dutch oven over high heat. Sear the beef in batches until browned on all sides. "
+    + "Add the onion and carrot and cook until soft. Stir in the tomato paste and flour. Pour in the wine and stock and scrape the bottom. "
+    + "Cover and transfer to the oven to braise until tender.";
+  const steps = ["Heat {oil} in a large dutch oven over high heat.", "Sear {beef} in batches.", "Brown on all sides.", "Add {onion}.",
+    "Add {carrot}.", "Cook until soft.", "Stir in {paste}.", "Stir in {flour}.", "Pour in {wine}.", "Pour in {stock}.", "Scrape the bottom.",
+    "Cover and transfer to the oven to braise until tender."].map((text) => ({ text, cue: null, tips: [] }));
+  const ingredients = ["oil", "beef", "onion", "carrot", "paste", "flour", "wine", "stock"].map((id) => ({ id, name: id }));
+  assert.deepEqual(uncoveredSteps({ ingredients, steps }, [braise, "Season with salt.", "Serve hot."]), [], "a step split twelve ways is still covered");
+  assert.deepEqual(uncoveredSteps({ ingredients, steps: steps.slice(0, 2) }, [braise]), [], "a one-string method is not judged");
+  assert.deepEqual(uncoveredSteps({ ingredients, steps }, ["Refrigerate leftovers in an airtight container for up to 4 days.",
+    "Let cool completely on the sheet, then store in an airtight container for a week.", "Serve warm."]), []);
+  const r = { ingredients: [{ id: "thighs", name: "thighs", qty: 4, unit: "" }, { id: "butter", name: "butter", qty: 250, unit: "g" }],
+    steps: [{ text: "Brown {thighs} and {butter}.", ingredients: [{ ref: "thighs", qty: 1.5, unit: "lb", certain: true }, { ref: "butter", qty: 1, unit: "cup", certain: true }] }] };
+  assert.deepEqual(validateRecipe(r).short, []);
+  const long = { title: "t", ingredient_lines: [], instructions: Array.from({ length: 50 }, (_, i) => `Step ${i} `.padEnd(1500, "x")) };
+  const shown = shownSteps(long);
+  assert.ok(shown.length < 50 && shown.length > 20, String(shown.length));
+  assert.ok(shown.every((s) => s.length === 1200));
+  assert.ok(JSON.stringify(shown).length < MAX_INPUT_CHARS);
+});
+
+test("repairAmounts: a line with no amount keeps none, even when a step lends it one", async () => {
+  const { repairAmounts, validateRecipe } = await import("../public/js/core/recipe.js");
+  const r = {
+    ingredients: [
+      { id: "coulis", name: "raspberry coulis", qty: 1.5, unit: "tsp", source_text: "Raspberry Coulis" },
+      { id: "curd", name: "lemon curd", qty: 2, unit: "tsp", source_text: "Lemon Curd ((uses the 3 leftover yolks from the Pav))" },
+      { id: "salt", name: "salt", qty: 1, unit: "pinch", source_text: "a pinch of salt" },
+      { id: "tomatoes", name: "tomatoes", qty: 1, unit: "can", source_text: "1 can (400g) tomatoes" },
+    ],
+    steps: [{ text: "Pipe {coulis} and {curd}, add {salt} and {tomatoes}.", ingredients: [
+      { ref: "coulis", qty: 7.5, unit: "tsp", certain: true }, { ref: "curd", qty: 10, unit: "tsp", certain: true },
+      { ref: "salt", qty: 1, unit: "pinch", certain: true }, { ref: "tomatoes", qty: 1, unit: "can", certain: true }] }],
+  };
+  assert.deepEqual(repairAmounts(r).map((x) => x.ref), ["coulis", "curd"]);
+  assert.equal(r.ingredients[0].qty, null);
+  assert.equal(r.steps[0].ingredients[0].qty, 7.5, "the step keeps its amount");
+  assert.equal(r.ingredients[2].qty, 1, "a word amount is an amount");
+  assert.deepEqual(validateRecipe(r).doubled, []);
+});
+
+test("coverage: a heading before a serving note does not make it a step", async () => {
+  const { methodText } = await import("../public/js/core/recipe.js");
+  assert.equal(methodText("Smash! Serve immediately - pavs don't wait around once assembled! Encourage everyone to smash in."), "");
+  assert.match(methodText("Confit Garlic & Rosemary: Place garlic and oil in a small saucepan over medium heat."), /saucepan/);
+  assert.equal(methodText("Optional: Finishing with a final flourish of olive oil is welcome."), "");
+});

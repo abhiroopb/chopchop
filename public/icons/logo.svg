@@ -1,21 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72"><defs><clipPath id="t"><rect x="18" y="18" width="72" height="72" rx="16"/></clipPath></defs><g clip-path="url(#t)">
   
-  <rect id="bg" width="108" height="108" fill="#FFD93D"/>
+  <rect id="bg" width="108" height="108" fill="#C4B5FD"/>
   <g id="fg" stroke="#111" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
     
-    <rect x="30" y="71" width="48" height="8" rx="4" fill="#D9925A"/>
+    <path d="M44 38 C40 33 48 30 44 24 M54 37 C50 32 58 29 54 23 M64 38 C60 33 68 30 64 24" fill="none" stroke-width="3.2"/>
     
-    <rect x="60" y="62" width="7" height="7" rx="1.5" fill="#FF9F43" stroke-width="2.4" transform="rotate(14 63.5 65.5)"/>
-    <rect x="69.5" y="63.5" width="6.5" height="6.5" rx="1.5" fill="#7CE0C3" stroke-width="2.4" transform="rotate(-10 72.75 66.75)"/>
+    <path d="M31 52 L77 52 L74 74 C73 78 70 80 66 80 L42 80 C38 80 35 78 34 74 Z" fill="#111" stroke="none" transform="translate(3 3)"/>
+    <path d="M31 52 L77 52 L74 74 C73 78 70 80 66 80 L42 80 C38 80 35 78 34 74 Z" fill="#FF6B6B"/>
+    <path d="M24 56 L31 56 M77 56 L84 56" fill="none" stroke-width="4.5"/>
     
-    <g transform="rotate(-24 56 46)">
-      <path d="M42 26 q6 -3 12 0 M56 25 q5 -2 9 1" fill="none" stroke-width="2.6"/>
-      <rect x="30" y="31" width="33" height="26" rx="2.5" fill="#E8EEF2"/>
-      <path d="M32 51.5 L61 51.5" stroke-width="2" fill="none" stroke="#9AA7B0"/>
-      <circle cx="36" cy="37" r="2.8" fill="#FFD93D"/>
-      <rect x="62" y="31.5" width="17" height="9" rx="3.5" fill="#FF6B6B"/>
-      <circle cx="67.5" cy="36" r="1.3" fill="#111" stroke="none"/>
-      <circle cx="73.5" cy="36" r="1.3" fill="#111" stroke="none"/>
-    </g>
+    <path d="M28 52 C30 43 78 43 80 52 Z" fill="#FFD93D"/>
+    <rect x="50" y="40" width="8" height="5" rx="2" fill="#111"/>
+    
+    <path d="M34 62 L74 62" fill="none" stroke="#FFFDF5" stroke-width="3"/>
   </g>
 </g></svg>
