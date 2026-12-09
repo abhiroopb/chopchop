@@ -9,6 +9,7 @@ class MemKV {
   async get(k, type) { const e = this.m.get(k); if (!e) return null; return type === "json" ? JSON.parse(e.v) : e.v; }
   async put(k, v, opts = {}) { this.m.set(k, { v, meta: opts.metadata }); }
   async delete(k) { this.m.delete(k); }
+  async getWithMetadata(k) { const e = this.m.get(k); return e ? { value: e.v, metadata: e.meta || null } : { value: null, metadata: null }; }
   async list({ prefix }) { return { keys: [...this.m.entries()].filter(([k]) => k.startsWith(prefix)).map(([name, e]) => ({ name, metadata: e.meta })), list_complete: true }; }
 }
 
@@ -394,4 +395,15 @@ test("a forced re-import keeps the cook's fixes", async () => {
   const r = await importRecipe(env, { url, force: true }, { fetchPage: async () => { throw new Error("should not fetch"); } });
   assert.equal(r.recipe.title, "Mine");
   assert.equal(r.kept_edits, true);
+});
+
+test("recipe photos sit under a random token, never the recipe id", async () => {
+  const { attachHero } = await import("../src/worker.js");
+  const { serveArt } = await import("../src/artlib.js");
+  const env = { CHOP: new MemKV(), OWN_HOST: "chopchop.example.dev" };
+  const path = await attachHero(env, "0123456789abcdef", "https://cook.example.com/p.jpg", { fetchImage: async () => ({ bytes: new Uint8Array([1, 2, 3]), type: "image/jpeg" }) });
+  assert.match(path, /^\/art\/hero\/[0-9a-f]{32}$/);
+  assert.equal((await serveArt(env, path)).status, 200);
+  assert.equal((await serveArt(env, "/art/hero/0123456789abcdef")).status, 404, "the recipe id finds nothing");
+  assert.equal(await attachHero(env, "x", "https://cook.example.com/p.jpg", { fetchImage: async () => { throw new Error("no"); } }), "");
 });

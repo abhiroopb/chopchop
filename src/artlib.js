@@ -187,7 +187,9 @@ export async function serveArt(env, pathname) {
     const svg = await env.CHOP.get(`art:${m[1]}/${m[2]}`);
     return svg ? new Response(svg, { headers: SVG_HEADERS }) : new Response("Not drawn yet.", { status: 404, headers: { "cache-control": "no-store" } });
   }
-  const h = pathname.match(/^\/art\/hero\/([\w-]{1,40})$/);
+  // Photos sit under a random token, never the recipe id: the id is a hash of the recipe's link, so anyone could
+  // otherwise test whether a given recipe is in this library.
+  const h = pathname.match(/^\/art\/hero\/([0-9a-f]{32})$/);
   if (h) {
     const got = await env.CHOP.getWithMetadata(`hero:${h[1]}`, "arrayBuffer");
     if (!got || !got.value) return new Response("No photo.", { status: 404, headers: { "cache-control": "no-store" } });

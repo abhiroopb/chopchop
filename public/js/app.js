@@ -849,6 +849,7 @@ function tickTimers() {
 
 // ---------- finish ----------
 
+const heroBroken = new Set();
 async function renderDone(id) {
   wake(false);
   const recipe = await getRecipe(id);
@@ -861,7 +862,7 @@ async function renderDone(id) {
       <div class="plated card">
         <span class="stepno mint">PLATED</span>
         <h1 class="title">${esc(recipe.title)}</h1>
-        ${recipe.image && recipe.image.startsWith("/art/hero/")
+        ${/^\/art\/hero\/[0-9a-f]{32}$/.test(recipe.image || "") && !heroBroken.has(id)
           ? `<figure class="finished"><img class="hero-photo" src="${esc(recipe.image)}" alt="${esc(recipe.title)}, as the creator served it"><figcaption>Photo: ${esc(recipe.credit.site || "the creator")}</figcaption></figure>`
           : `<figure class="finished drawn">${artImg(dishKey(recipe.title), "dishart")}<div class="dish big">${dishSvg(last.dish_after.vessel, stepIngredients(recipe, last))}</div></figure>`}
         <p>${recipe.steps.length} steps${mins !== null ? ` in ${mins} minute${mins === 1 ? "" : "s"}` : ""}.</p>
@@ -872,6 +873,8 @@ async function renderDone(id) {
       <div class="foot two"><a class="btn" href="#/r/${esc(id)}" id="again">Cook again</a>${saveButton(id, true)}<a class="next" href="#/">Library ▶</a></div>
     </section>`;
   bindSaveButtons(app, () => renderDone(id));
+  // A photo that will not load gives way to the drawn dish.
+  $(".hero-photo")?.addEventListener("error", () => { heroBroken.add(id); renderDone(id); }, { once: true });
   bindArt(recipe);
   $("#note").addEventListener("input", (e) => store.set(`note.${id}`, e.target.value));
   $("#again").addEventListener("click", () => saveSession(id, { step: 0, started: null, used: [] }));

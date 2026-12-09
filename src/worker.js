@@ -307,6 +307,7 @@ export async function importRecipe(env, input, deps = {}) {
     const hero = await attachHero(env, id, source.image, deps);
     if (hero) recipe.image = hero;
   }
+  if (existing && heroKey(existing.image) && existing.image !== recipe.image) await env.CHOP.delete(heroKey(existing.image));
   await saveRecipe(env, recipe);
   // The source as read, so the quality judge can compare the rewrite with it later without fetching again.
   await env.CHOP.put(`src:${id}`, JSON.stringify({ source, text: text ? text.slice(0, 30000) : null }));
@@ -328,18 +329,27 @@ export async function attachHero(env, id, imageUrl, deps = {}) {
   try {
     const { bytes, type } = await get(imageUrl);
     if (!bytes || !bytes.byteLength) return "";
-    await env.CHOP.put(`hero:${id}`, bytes, { metadata: { type, from: String(imageUrl).slice(0, 300), at: new Date().toISOString() } });
-    return `/art/hero/${id}`;
+    const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    await env.CHOP.put(`hero:${token}`, bytes, { metadata: { type, recipe: id, at: new Date().toISOString() } });
+    return `/art/hero/${token}`;
   } catch {
     return "";
   }
 }
 
-/** Operator: find and store the photo for a recipe imported before photos were kept. */
+export const HERO_PATH = /^\/art\/hero\/[0-9a-f]{32}$/;
+
+/** The KV key behind a recipe's photo path, or null. */
+function heroKey(image) {
+  return HERO_PATH.test(image || "") ? `hero:${image.slice(10)}` : null;
+}
+
+/** Operator: find and store the photo for a recipe imported before photos were kept (or under the old key). */
 export async function backfillHero(env, id, deps = {}) {
   const recipe = await env.CHOP.get(`recipe:${id}`, "json");
   if (!recipe) throw new FetchRefused("No such recipe.");
-  if (recipe.image) return { id, image: recipe.image, already: true };
+  if (HERO_PATH.test(recipe.image || "")) return { id, image: recipe.image, already: true };
+  await env.CHOP.delete(`hero:${id}`); // the old id-keyed copy
   const fetchPage = deps.fetchPage || ((u) => safeFetch(u, { ownHost: env.OWN_HOST || "" }));
   const page = await fetchPage(recipe.credit?.url || "");
   const node = findRecipeNode(jsonLdBlocks(page.html));
@@ -525,6 +535,7 @@ export default {
           await env.CHOP.delete(`recipe:${id}`);
           await env.CHOP.delete(`src:${id}`);
           await env.CHOP.delete(`hero:${id}`);
+          if (heroKey(recipe.image)) await env.CHOP.delete(heroKey(recipe.image));
           await setSaved(env, id, false);
           await env.CHOP.put("recipes:index", JSON.stringify((await libraryIndex(env)).filter((r) => r.id !== id)));
           return json({ deleted: id });
