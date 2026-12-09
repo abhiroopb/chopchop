@@ -3,28 +3,32 @@
 Paste any recipe link. Cook it one step at a time.
 
 Chop Chop reads a recipe page, rewrites it into short steps with the right amounts inside each step, and gives you a
-big-type cook mode for the kitchen: one step on screen, a timer button when the step has a time, a picture of what is
-in the pan, and the screen kept awake until you finish. It runs as a web app on any phone or tablet and as an Android app.
+big-type cook mode for the kitchen: one step on screen, a timer that stays in the top bar, a picture of what is in the
+pan, and the screen kept awake until you finish. It runs as a web app on any phone or tablet and as an Android app.
 
-| Cook mode, tablet | Library, tablet | Check panel, phone |
+| Cook mode, phone | Prep round, tablet | Things to check, phone |
 |---|---|---|
-| ![Cook mode on a tablet](docs/screens/cook-tablet-land.png) | ![Library on a tablet](docs/screens/library-tablet-land.png) | ![Amounts to check on a phone](docs/screens/check-phone.png) |
+| ![Cook mode on a phone, a timer running in the top bar](docs/screens/cook3-phone.png) | ![Prep round on a tablet, with gear and mise en place pictures](docs/screens/prep-tablet-land.png) | ![An amount to check, with See original and an inline edit](docs/screens/fix-phone.png) |
 
-| Saved recipes, phone | Cook mode, tablet portrait | Prep round, tablet |
+| Cook mode, tablet | Finished dish, phone | Library, tablet |
 |---|---|---|
-| ![Saved recipes on a phone](docs/screens/saved-phone.png) | ![Cook mode, tablet portrait](docs/screens/cook-tablet-port.png) | ![Prep round on a tablet](docs/screens/prep-tablet-land.png) |
+| ![Cook mode on a tablet](docs/screens/cook3-tablet-land.png) | ![The finished dish of a demo recipe, drawn](docs/screens/done-demo-phone.png) | ![Library on a tablet](docs/screens/library-tablet-land.png) |
 
 ## What it does
 
 - **Import any link.** The Worker fetches the page, reads its schema.org recipe data (or the page text when there is
   none), and asks Claude to rewrite it into steps. Every step carries its own amounts, so you never scroll back up to
   the ingredient list mid-cook.
-- **Checks its own work.** A validator compares the rewrite with the source. Amounts the model had to guess show up
-  as "1 amount to check", and an amount that no step uses shows up as "1 ingredient to place". Tap the label to jump
-  to the check panel.
-- **Prep round.** Mise en place checklist, gear list, servings scaling and metric or imperial units before you start.
-- **Cook mode.** One step at a time in large type, timers, cues, a running picture of the pan, and the next step
-  previewed underneath. Two panes on a tablet.
+- **Checks its own work, and lets you fix it.** A validator compares the rewrite with the source. Amounts the model
+  had to guess show up as "1 amount to check", and an amount that no step uses shows up as "1 ingredient to place".
+  Each one has **See original**, which opens the creator's page at that line, and **Edit**, which fixes the amount,
+  unit, ingredient or step words in place and clears the check.
+- **Prep round.** A picture of every piece of gear and every prepped item (diced onion, zested lemon), servings
+  scaling and metric or imperial units before you start.
+- **Cook mode.** One step at a time in large type, cues, and a running picture of the pan where each ingredient has
+  its own shape and colour, with a key beside it. Timers live in the top bar and keep running from step to step.
+  Two panes on a tablet.
+- **The finished dish.** The last screen shows the creator's own photo, or a drawing when the page has none.
 - **Saved recipes.** Heart a recipe on the card or in the recipe. The saved list syncs between your paired devices.
 - **Credit stays with the creator.** Every recipe links back to the original page and names its author.
 
@@ -34,6 +38,9 @@ in the pan, and the screen kept awake until you finish. It runs as a web app on 
 - The web app (`public/`) is plain JavaScript with a service worker, so saved recipes open offline.
 - The rewrite uses Claude Haiku 5.5 first and moves to Claude Sonnet 5.5 only when the validator rejects the result.
 - The Worker enforces a hard monthly AI budget (`MONTHLY_CAP_USD`, default $20) before every model call.
+- Pictures come from a shared library: Claude Haiku 5.5 draws each piece of gear, prepped item or dish once as a small
+  SVG in the app's style (about $0.0004 each), and every recipe reuses it. A strict allowlist rebuilds each drawing
+  before it is stored, and the app shows it as an image, so a drawing can never run code.
 - The Android app (`android/`) is a small WebView wrapper. It adds a native keep-screen-on, vibration when a timer ends,
   "Share to Chop Chop" from any app, and opening pairing links in the app.
 
@@ -99,7 +106,15 @@ The build needs no Gradle: an Android SDK with build-tools 35.0.0 and platform a
 
 ## Quality test
 
-QUALITY_SECTION
+Fifty real recipes from 29 sites, spread across cuisines, baking and cooking, metric and imperial, and short and long
+recipes. Claude Haiku 5.5 grades each rewrite against its source for amounts, steps, times and temperatures, and
+clarity (1 to 5 each), and Claude Sonnet 5.5 regrades every sixth one to check the grader. A deterministic lint checks
+the rendering (long steps, timers missing from timed steps, items in the pan before any step adds them).
+
+First run, Dec 8 2026: 46 of 50 graded (two sites refused the Worker and two pages could not be read). 3 pass, 29 minor, 14 fail. Mean scores: amounts
+3.5, steps 3.7, times and temperatures 3.8, clarity 3.0. The run cost $0.97. The failures it found (a 480-minute soak
+timer, cups converted to grams, a dropped "optional", a stock used twice) are fixed in the rewrite prompt and the
+validator, and the grader was tightened after it marked the app's own amount chips as clarity problems.
 
 ## Credits
 

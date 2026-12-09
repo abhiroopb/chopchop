@@ -12,6 +12,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security"
         android:theme="@style/AppTheme">

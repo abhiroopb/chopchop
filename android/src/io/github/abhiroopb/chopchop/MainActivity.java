@@ -9,7 +9,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -59,13 +62,30 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        setContentView(web);
-
-        if (state != null) {
-            web.restoreState(state);
-        } else {
-            web.loadUrl(startUrl(getIntent()));
+        // Android 15 draws apps edge to edge: pad the page clear of the status bar, the navigation bar and the
+        // keyboard, so cook mode's bottom button never sits under the system bars.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#FFFDF5"));
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    android.graphics.Insets b = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime()
+                        | WindowInsets.Type.displayCutout());
+                    v.setPadding(b.left, b.top, b.right, b.bottom);
+                    return WindowInsets.CONSUMED;
+                }
+            });
         }
+        setContentView(root);
+
+        // A link the app was opened with wins over the restored page. A restored page never reopens a pairing link.
+        String start = startUrl(getIntent());
+        if (state != null && start.equals(base) && web.restoreState(state) != null
+                && web.getUrl() != null && !web.getUrl().contains("#pair=")) {
+            return;
+        }
+        web.loadUrl(start);
     }
 
     @Override

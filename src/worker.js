@@ -1,9 +1,11 @@
 // Chop Chop Worker. The app shell is public static files; every /api call except pairing needs a paired device.
 // Private prototype (milestone 0): no accounts, no sign-ups. Devices pair once with a one-time code from the laptop.
-import { FetchRefused, checkUrl, jsonLdBlocks, normalizeUrl, pageText, safeFetch } from "./safe-fetch.js";
+import { FetchRefused, checkUrl, fetchImage, jsonLdBlocks, normalizeUrl, pageText, safeFetch } from "./safe-fetch.js";
+import { ensureArt, serveArt } from "./artlib.js";
+import { recipeArtKeys } from "../public/js/core/artkeys.js";
 import { MODELS, maxTokensFor, makeClient, rewriteWithModel, userContent, worstCaseUsd } from "./ai.js";
 import { judgeContent, judgeWithModel, judgeWorstCaseUsd } from "./judge.js";
-import { decodeEntities, findRecipeNode, sanitizeRecipe, sourceFromJsonLd, stubRewrite, validateRecipe } from "../public/js/core/recipe.js";
+import { applyEdit, decodeEntities, findRecipeNode, imageOf, openChecks, sanitizeRecipe, sourceFromJsonLd, stubRewrite, validateRecipe } from "../public/js/core/recipe.js";
 
 // The monthly AI budget the Worker enforces itself: a hard cap set by MONTHLY_CAP_USD in wrangler.toml.
 export const DEFAULT_CAP_USD = 20;
@@ -50,7 +52,8 @@ async function deviceFor(request, env) {
   if (!dev) return null;
   // Sliding expiry: refresh at most once a day, so a device in use never expires and a lost one does.
   if (!dev.operator && (!dev.seen || Date.now() - Date.parse(dev.seen) > 86400000)) {
-    await env.CHOP.put(key, JSON.stringify({ ...dev, seen: new Date().toISOString() }), { expirationTtl: DEVICE_TTL_S });
+    // Best effort: a refused write (the daily KV limit) must never lock a paired device out of reading.
+    try { await env.CHOP.put(key, JSON.stringify({ ...dev, seen: new Date().toISOString() }), { expirationTtl: DEVICE_TTL_S }); } catch { /* next request */ }
   }
   return { ...dev, key };
 }
@@ -157,9 +160,10 @@ async function libraryIndex(env) {
 }
 
 async function saveRecipe(env, recipe) {
+  recipe.updated_at = new Date().toISOString();
   await env.CHOP.put(`recipe:${recipe.id}`, JSON.stringify(recipe));
   const index = (await libraryIndex(env)).filter((r) => r.id !== recipe.id);
-  index.unshift({ id: recipe.id, title: recipe.title, site: recipe.credit.site, created_at: recipe.created_at, steps: recipe.steps.length, flags: new Set([...recipe.validation.guessed.map((g) => g.ref), ...(recipe.validation.changed || []).map((g) => g.ref)]).size + recipe.validation.missing.length + (recipe.validation.unplaced || []).length });
+  index.unshift({ id: recipe.id, title: recipe.title, site: recipe.credit.site, created_at: recipe.created_at, steps: recipe.steps.length, flags: openChecks(recipe), updated_at: recipe.updated_at });
   await env.CHOP.put("recipes:index", JSON.stringify(index.slice(0, 500)));
 }
 
@@ -203,9 +207,10 @@ export async function importRecipe(env, input, deps = {}) {
   const url = checkUrl(input.url, ownHost).toString();
   const key = normalizeUrl(url);
   const id = (await sha256hex(key)).slice(0, 16);
-  if (!input.force) {
-    const existing = await env.CHOP.get(`recipe:${id}`, "json");
-    if (existing) return { recipe: existing, cached: true };
+  const existing = await env.CHOP.get(`recipe:${id}`, "json");
+  if (existing && (!input.force || ((existing.edits || []).length && !input.overwrite_edits))) {
+    // A forced re-import never wipes the cook's own fixes unless the caller says so.
+    return { recipe: existing, cached: true, kept_edits: !!input.force };
   }
   const page = await fetchPage(url);
   const node = findRecipeNode(jsonLdBlocks(page.html));
@@ -219,7 +224,7 @@ export async function importRecipe(env, input, deps = {}) {
     let host = "";
     try { host = new URL(page.url).hostname.replace(/^www\./, ""); } catch { /* keep empty */ }
     const title = (String(page.html).match(/<title[^>]*>([^<]{1,200})/i) || [])[1] || "Recipe";
-    source = { title: decodeEntities(title).replace(/[<>]/g, "").replace(/\s+[-|–—]\s+[^-|–—]{1,40}$/, "").trim(), author: "", site: host, url: page.url, servings: null, yield_text: "", total_time: "", ingredient_lines: [], instructions: [] };
+    source = { title: decodeEntities(title).replace(/[<>]/g, "").replace(/\s+[-|–—]\s+[^-|–—]{1,40}$/, "").trim(), author: "", site: host, url: page.url, servings: null, yield_text: "", total_time: "", ingredient_lines: [], instructions: [], image: ogImage(page.html, page.url) };
   }
 
   const client = await clientFor();
@@ -298,10 +303,76 @@ export async function importRecipe(env, input, deps = {}) {
     cost_usd: Math.max(result.usd || 0, Math.round(usdTotal * 1e6) / 1e6),
     created_at: new Date().toISOString(),
   };
+  if (source.image) {
+    const hero = await attachHero(env, id, source.image, deps);
+    if (hero) recipe.image = hero;
+  }
   await saveRecipe(env, recipe);
   // The source as read, so the quality judge can compare the rewrite with it later without fetching again.
   await env.CHOP.put(`src:${id}`, JSON.stringify({ source, text: text ? text.slice(0, 30000) : null }));
   return { recipe, cached: false };
+}
+
+// ---------- photos and the picture library ----------
+
+/** The page's og:image, for pages with no recipe data. */
+export function ogImage(html, base) {
+  const m = String(html).match(/<meta[^>]+(?:property|name)=["']og:image(?::url)?["'][^>]*>/i);
+  const c = m && m[0].match(/content=["']([^"']{1,600})["']/i);
+  return c ? imageOf(c[1], base) : "";
+}
+
+/** Copy the recipe's own photo into KV, so the app serves it from its own host and offline. Returns its path or "". */
+export async function attachHero(env, id, imageUrl, deps = {}) {
+  const get = deps.fetchImage || ((u) => fetchImage(u, { ownHost: env.OWN_HOST || "" }));
+  try {
+    const { bytes, type } = await get(imageUrl);
+    if (!bytes || !bytes.byteLength) return "";
+    await env.CHOP.put(`hero:${id}`, bytes, { metadata: { type, from: String(imageUrl).slice(0, 300), at: new Date().toISOString() } });
+    return `/art/hero/${id}`;
+  } catch {
+    return "";
+  }
+}
+
+/** Operator: find and store the photo for a recipe imported before photos were kept. */
+export async function backfillHero(env, id, deps = {}) {
+  const recipe = await env.CHOP.get(`recipe:${id}`, "json");
+  if (!recipe) throw new FetchRefused("No such recipe.");
+  if (recipe.image) return { id, image: recipe.image, already: true };
+  const fetchPage = deps.fetchPage || ((u) => safeFetch(u, { ownHost: env.OWN_HOST || "" }));
+  const page = await fetchPage(recipe.credit?.url || "");
+  const node = findRecipeNode(jsonLdBlocks(page.html));
+  const url = (node && imageOf(node.image, page.url)) || ogImage(page.html, page.url);
+  const image = url ? await attachHero(env, id, url, deps) : "";
+  if (image) {
+    recipe.image = image;
+    await saveRecipe(env, recipe);
+  }
+  return { id, image, found: !!url };
+}
+
+/** Write one cost-log entry (or replace the one at `key`); returns its key. */
+async function logCost(env, meta, key = null) {
+  const at = new Date();
+  const k = key || `cost:${monthKey(at)}:${at.toISOString()}:${randomToken(4)}`;
+  await env.CHOP.put(k, "1", { metadata: { at: at.toISOString(), ...meta } });
+  return k;
+}
+
+/** Make the missing pictures one recipe needs. Paired devices only; every drawing is metered under the cap. */
+export async function artForRecipe(env, id, deps = {}) {
+  const recipe = await env.CHOP.get(`recipe:${id}`, "json");
+  if (!recipe) throw new FetchRefused("No such recipe.");
+  const clientFor = deps.clientFor || (async () => (env.ANTHROPIC_API_KEY ? makeClient(env.ANTHROPIC_API_KEY) : null));
+  const client = await clientFor();
+  const cap = capUsd(env);
+  const r = await ensureArt(env, recipeArtKeys(recipe), {
+    client,
+    fitsCap: async (usd) => fitsUnderCap(await monthSpend(env), usd, cap),
+    logCost: (meta, key) => logCost(env, { recipe: id, host: recipe.credit?.site || "", ...meta }, key),
+  }, deps.max);
+  return { id, ...r };
 }
 
 // ---------- quality judge (operator test runs) ----------
@@ -338,15 +409,33 @@ export async function judgeRecipe(env, id, which = "haiku", deps = {}) {
 
 const SAVED_ID = /^[\w-]{1,40}$/;
 
+// One KV key per saved recipe ("fav:<id>", the time in its metadata), so two devices saving at once never
+// overwrite each other. The older single-list key is moved over on first read.
 export async function savedList(env) {
-  return (await env.CHOP.get("saved:list", "json")) || [];
+  const legacy = await env.CHOP.get("saved:list", "json");
+  if (Array.isArray(legacy)) {
+    for (const x of legacy.slice(0, 500)) if (x && SAVED_ID.test(String(x.id))) await setSaved(env, String(x.id), true, x.at);
+    await env.CHOP.delete("saved:list");
+  }
+  const out = [];
+  let cursor;
+  do {
+    const page = await env.CHOP.list({ prefix: "fav:", cursor });
+    for (const k of page.keys) out.push({ id: k.name.slice(4), at: (k.metadata && k.metadata.at) || "" });
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor && out.length < 1000);
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 500);
 }
 
-export async function setSaved(env, ids) {
-  const clean = [...new Map((Array.isArray(ids) ? ids : []).filter((x) => x && SAVED_ID.test(String(x.id)))
-    .map((x) => [String(x.id), { id: String(x.id), at: String(x.at || new Date().toISOString()).slice(0, 30) }])).values()].slice(0, 500);
-  await env.CHOP.put("saved:list", JSON.stringify(clean));
-  return clean;
+export async function setSaved(env, id, on, at = null) {
+  if (!SAVED_ID.test(String(id))) return false;
+  if (on) {
+    const when = String(at || new Date().toISOString()).slice(0, 30);
+    await env.CHOP.put(`fav:${id}`, when, { metadata: { at: when } });
+  } else {
+    await env.CHOP.delete(`fav:${id}`);
+  }
+  return true;
 }
 
 // ---------- fetch test ----------
@@ -377,9 +466,10 @@ export async function fetchTest(env, urls, deps = {}) {
 // ---------- router ----------
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/.well-known/assetlinks.json") return assetLinks(env);
+    if (url.pathname.startsWith("/art/")) return request.method === "GET" ? serveArt(env, url.pathname) : err(405, "Read only.");
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     // Same-origin only: a browser sends Origin on cross-site requests; refuse any that is not ours.
     const origin = request.headers.get("origin");
@@ -396,6 +486,20 @@ export default {
       if (url.pathname === "/api/me") {
         const spent = await monthSpend(env);
         return json({ device: device.name, ai: env.ANTHROPIC_API_KEY ? "claude" : "stub", month_spend_usd: spent, cap_usd: capUsd(env) });
+      }
+      const am = url.pathname.match(/^\/api\/recipes\/([\w-]{1,40})\/(art|hero)$/);
+      if (am && request.method === "POST") {
+        if (am[2] === "hero") {
+          if (!device.operator) return err(403, "Photo backfill runs from the laptop only.");
+          return json(await backfillHero(env, am[1]));
+        }
+        // One drawing run per recipe at a time; it finishes even if the app goes to the background.
+        const lock = `artlock:${am[1]}`;
+        if (await env.CHOP.get(lock)) return json({ id: am[1], busy: true, have: [], made: [], failed: [] });
+        await env.CHOP.put(lock, "1", { expirationTtl: 300 });
+        const run = artForRecipe(env, am[1]).finally(() => env.CHOP.delete(lock).catch(() => {}));
+        if (ctx && ctx.waitUntil) ctx.waitUntil(run.catch(() => {}));
+        return json(await run);
       }
       if (url.pathname === "/api/import" && request.method === "POST") {
         let body;
@@ -420,27 +524,34 @@ export default {
         if (!rm[2] && request.method === "DELETE") {
           await env.CHOP.delete(`recipe:${id}`);
           await env.CHOP.delete(`src:${id}`);
+          await env.CHOP.delete(`hero:${id}`);
+          await setSaved(env, id, false);
           await env.CHOP.put("recipes:index", JSON.stringify((await libraryIndex(env)).filter((r) => r.id !== id)));
           return json({ deleted: id });
         }
+        if (!rm[2] && request.method === "PATCH") {
+          let body;
+          try { body = await request.json(); } catch { return err(400, "Send JSON."); }
+          const list = Array.isArray(body && body.edits) ? body.edits.slice(0, 10) : [body || {}];
+          let fixed = recipe;
+          try { for (const e of list) fixed = applyEdit(fixed, e || {}); } catch (e) { return err(400, String(e.message).slice(0, 120)); }
+          await saveRecipe(env, fixed);
+          return json(fixed);
+        }
         if (rm[2] === "/checks" && request.method === "PUT") {
           const body = await request.json();
-          recipe.confirmed = (Array.isArray(body.confirmed) ? body.confirmed : []).map((c) => String(c).slice(0, 80)).slice(0, 200);
-          await env.CHOP.put(`recipe:${id}`, JSON.stringify(recipe));
+          // {add: [...]} merges into the server's list, so a device with an old copy never erases another's checks.
+          const incoming = Array.isArray(body.add) ? body.add : Array.isArray(body.confirmed) ? body.confirmed : [];
+          recipe.confirmed = [...new Set([...(recipe.confirmed || []), ...incoming.map((c) => String(c).slice(0, 80))])].slice(0, 200);
+          await saveRecipe(env, recipe);
           return json({ confirmed: recipe.confirmed });
         }
       }
       if (url.pathname === "/api/saved" && request.method === "GET") return json({ saved: await savedList(env) });
-      if (url.pathname === "/api/saved" && request.method === "PUT") {
-        let body;
-        try { body = await request.json(); } catch { return err(400, "Send JSON."); }
-        return json({ saved: await setSaved(env, body.saved) });
-      }
       const sm = url.pathname.match(/^\/api\/saved\/([\w-]{1,40})$/);
       if (sm && (request.method === "PUT" || request.method === "DELETE")) {
-        const rest = (await savedList(env)).filter((x) => x.id !== sm[1]);
-        const list = request.method === "PUT" ? [{ id: sm[1], at: new Date().toISOString() }, ...rest] : rest;
-        return json({ saved: await setSaved(env, list) });
+        await setSaved(env, sm[1], request.method === "PUT");
+        return json({ id: sm[1], saved: request.method === "PUT" });
       }
       if (url.pathname === "/api/judge" && request.method === "POST") {
         if (!device.operator) return err(403, "The judge runs from the laptop only.");
@@ -463,8 +574,11 @@ export default {
         return json({ results: await fetchTest(env, Array.isArray(body.urls) ? body.urls.map(String) : []) });
       }
       return err(404, "No such endpoint.");
-    } catch {
+    } catch (e) {
       // Coarse errors only: never request bodies, internals or the key.
+      if (/free usage limit|limit exceeded for the day|daily limit/i.test(String(e && e.message))) {
+        return err(503, "The server has used today's free storage writes. Reading still works; saving works again after 4 PM Pacific.");
+      }
       return err(500, "Something went wrong on the server.");
     }
   },

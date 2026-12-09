@@ -112,7 +112,19 @@ export function sourceFromJsonLd(node, url) {
     total_time: typeof node.totalTime === "string" ? node.totalTime : "",
     ingredient_lines: asArray(node.recipeIngredient || node.ingredients).map(decodeEntities).map(noTags).filter(Boolean),
     instructions: instructionTexts(node.recipeInstructions).map(noTags),
+    image: imageOf(node.image, url),
   };
+}
+
+/** The recipe's own photo from JSON-LD: a string, a list, or an ImageObject. https only. */
+export function imageOf(img, base = "") {
+  const first = Array.isArray(img) ? img[img.length > 1 ? 1 : 0] || img[0] : img;
+  const raw = typeof first === "string" ? first : first && typeof first === "object" ? first.url || first.contentUrl || "" : "";
+  if (!raw || typeof raw !== "string") return "";
+  try {
+    const u = new URL(decodeEntities(raw.trim()), base || undefined);
+    return u.protocol === "https:" ? u.toString().slice(0, 600) : "";
+  } catch { return ""; }
 }
 
 // ---------- the step format ----------
@@ -448,4 +460,86 @@ export function sanitizeRecipe(raw) {
     ingredients,
     steps,
   };
+}
+
+// ---------- the cook's own fixes ----------
+
+/** Open checks left after the cook's confirmations: what the library badge counts. */
+export function openChecks(recipe) {
+  const v = validateRecipe(recipe);
+  const confirmed = new Set(recipe.confirmed || []);
+  const amounts = new Set([...(v.changed || []), ...v.guessed].map((g) => g.ref).filter((r) => !confirmed.has(r)));
+  const places = [...v.missing, ...(v.unplaced || [])].filter((m) => !confirmed.has(`missing:${m}`));
+  return amounts.size + places.length;
+}
+
+const EDIT_TEXT = (s, max) => String(s ?? "").replace(/[<>]/g, "").replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim().slice(0, max);
+const EDIT_QTY = (q) => (q === null || q === "" || q === undefined ? null : Number.isFinite(Number(q)) && Number(q) >= 0 && Number(q) < 100000 ? Number(q) : undefined);
+
+/**
+ * Apply one fix from the check list to a stored recipe and clear its flag. Returns a new recipe, or throws
+ * an Error with a plain message. edit is one of:
+ *   {op: "amount", ref, step, qty, unit, name?}   the amount one step uses (step is 1-based)
+ *   {op: "place", ref, step, qty, unit}            put an unused ingredient into a step
+ *   {op: "text", step, text}                       the words of one step; {ingredient-id} keeps an amount chip
+ *   {op: "ingredient", ref, name?, qty?, unit?, note?}  the ingredient line itself
+ */
+export function applyEdit(recipe, edit) {
+  const r = JSON.parse(JSON.stringify(recipe));
+  const ing = (r.ingredients || []).find((i) => i.id === edit.ref);
+  const stepAt = (n) => {
+    const s = r.steps[Number(n) - 1];
+    if (!s) throw new Error("No such step.");
+    return s;
+  };
+  const unitOf = (u) => {
+    if (u === undefined) return undefined;
+    if (u === "" || UNITS.includes(u)) return u;
+    throw new Error(`Unknown unit "${String(u).slice(0, 20)}".`);
+  };
+  const confirmed = new Set(r.confirmed || []);
+  const op = edit.op;
+  if (op === "amount" || op === "place") {
+    if (!ing) throw new Error("No such ingredient.");
+    const step = stepAt(edit.step);
+    const qty = EDIT_QTY(edit.qty);
+    if (qty === undefined) throw new Error("The amount must be a number.");
+    step.ingredients = step.ingredients || [];
+    const at = step.ingredients.find((x) => x.ref === ing.id);
+    // No unit sent keeps the one there (or the line's own): a fix to the number never wipes the unit.
+    const unit = edit.unit === undefined ? (at ? at.unit : ing.unit) : unitOf(edit.unit);
+    const usedElsewhere = r.steps.some((s, i) => i !== Number(edit.step) - 1
+      && ((s.ingredients || []).some((x) => x.ref === ing.id) || new RegExp(`\\{${ing.id}\\}`).test(s.text)));
+    if (at) Object.assign(at, { qty, unit, certain: true });
+    else step.ingredients.push({ ref: ing.id, qty, unit, certain: true });
+    if (!new RegExp(`\\{${ing.id}\\}`).test(step.text)) step.text = `${step.text.replace(/\s+$/, "")} Add the {${ing.id}}.`;
+    if (!step.dish_after.contents.includes(ing.id)) step.dish_after.contents.push(ing.id);
+    // Placing an ingredient no other step mentions: that step uses all of it, so the line follows. Fixing one
+    // step's amount never changes the line: "100 g butter, divided" stays 100 g when step 1 uses 50 g.
+    if (op === "place" && !usedElsewhere && qty !== null) Object.assign(ing, { qty, unit });
+    if (edit.name !== undefined && EDIT_TEXT(edit.name, 120)) ing.name = EDIT_TEXT(edit.name, 120);
+    confirmed.add(op === "amount" ? ing.id : `missing:${ing.id}`);
+    confirmed.add(ing.id);
+  } else if (op === "text") {
+    const step = stepAt(edit.step);
+    const text = EDIT_TEXT(edit.text, 600);
+    if (!text) throw new Error("A step needs some words.");
+    const ids = new Set((r.ingredients || []).map((i) => i.id));
+    const unknown = [...text.matchAll(/\{([^{}]{1,64})\}/g)].map((m) => m[1]).filter((id) => !ids.has(id));
+    if (unknown.length) throw new Error(`No ingredient called {${unknown[0]}}.`);
+    step.text = text;
+  } else if (op === "ingredient") {
+    if (!ing) throw new Error("No such ingredient.");
+    if (edit.name !== undefined) { const n = EDIT_TEXT(edit.name, 120); if (!n) throw new Error("An ingredient needs a name."); ing.name = n; }
+    if (edit.qty !== undefined) { const q = EDIT_QTY(edit.qty); if (q === undefined) throw new Error("The amount must be a number."); ing.qty = q; }
+    if (edit.unit !== undefined) ing.unit = unitOf(edit.unit);
+    if (edit.note !== undefined) ing.note = EDIT_TEXT(edit.note, 160);
+    confirmed.add(ing.id);
+  } else {
+    throw new Error("Unknown edit.");
+  }
+  r.confirmed = [...confirmed].slice(0, 200);
+  r.edits = [...(r.edits || []), { op, ref: edit.ref || null, step: edit.step || null, at: new Date().toISOString() }].slice(-100);
+  r.validation = validateRecipe(r);
+  return r;
 }

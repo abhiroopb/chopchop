@@ -143,7 +143,6 @@ button.amt { cursor: pointer; }
 .cue { margin-top: 10px; font-size: 16px; font-weight: 700; padding-left: 10px; border-left: 4px solid var(--red); }
 .loop { width: 76px; height: 76px; flex: none; border: var(--b); border-radius: 12px; background: var(--sky); overflow: hidden; }
 .loop svg { width: 100%; height: 100%; display: block; }
-.timer-start { display: flex; width: 100%; justify-content: center; margin-top: 14px; min-height: 52px; border: var(--b); border-radius: 12px; background: var(--yellow); box-shadow: var(--sh-s); font-weight: 700; font-size: 17px; align-items: center; }
 .timerbar { margin-top: 12px; border: var(--b); border-radius: 12px; background: var(--ink); color: var(--cream); padding: 6px 8px 6px 12px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .timerbar span:first-child { flex: 1; font-size: 15px; }
 .timerbar .t { font-family: var(--head); font-size: 22px; color: var(--yellow); }
@@ -170,8 +169,6 @@ button.amt { cursor: pointer; }
 .dish-svg { flex: 1; height: 104px; min-width: 0; }
 .dish.big { background: var(--peach); margin: 14px 0; }
 .dish.big .dish-svg { height: 150px; }
-.peek { margin-top: 12px; border: 2.5px dashed var(--ink); border-radius: 12px; padding: 10px 12px; font-size: 16px; font-weight: 500; background: #fff; }
-.peek .h { font-weight: 700; font-size: 13px; margin-right: 6px; text-transform: uppercase; letter-spacing: .06em; }
 .foot { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--cream) 30%); display: flex; justify-content: center; }
 .foot > * { max-width: 532px; }
 .next { flex: 1; border: var(--b); border-radius: 14px; font-family: var(--head); font-size: 21px; min-height: 64px; display: flex; align-items: center; justify-content: center; box-shadow: var(--sh); background: var(--mint); text-decoration: none; }
@@ -294,4 +291,68 @@ body.calm .a-bit, body.calm .a-stream, body.calm .a-steam, body.calm .a-grain { 
   .instr.lead { font-size: 38px; }
   .verb { font-size: 46px; }
   .loop { width: 170px; height: 170px; }
+}
+
+/* ---------- pictures from the shared library ---------- */
+img.art { display: block; object-fit: contain; }
+img.art.missing, .art.none { visibility: hidden; }
+.gear { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; }
+.gearcard { border: var(--b); border-radius: 14px; background: #fff; box-shadow: var(--sh-s); padding: 8px 6px 8px; text-align: center; }
+.gearcard img.art { width: 72px; height: 72px; margin: 0 auto 4px; }
+.gearcard figcaption { font-size: 14px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.mise .thumb { width: 44px; height: 44px; flex: none; border: 2.5px solid var(--ink); border-radius: 10px; background: var(--cream); padding: 2px; }
+.mise .thumb.none { border-color: transparent; background: none; }
+
+/* ---------- the check list: see the original, fix it here ---------- */
+.row-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.row-actions .btn.small { box-shadow: 2px 2px 0 var(--ink); }
+.fix { flex-basis: 100%; border: var(--b); border-radius: 12px; background: #fff; padding: 12px; margin-top: 4px; display: grid; gap: 10px; }
+.fix label { display: grid; gap: 4px; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.fix input, .fix select, .fix textarea { border: var(--b); border-radius: 10px; background: var(--cream); padding: 8px 10px; font-size: 17px; font-weight: 500; text-transform: none; letter-spacing: 0; min-height: 44px; width: 100%; }
+.fix[hidden] { display: none; }
+.fix-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.fix-row label { flex: 1 1 120px; }
+.fix .hint { margin: 0; font-size: 14px; }
+.fix-err { color: #B3261E; font-weight: 700; font-size: 15px; }
+.fix-err:empty { display: none; }
+.orig li.mark { background: var(--yellow); border: 2px solid var(--ink); border-radius: 6px; padding: 2px 6px; font-weight: 700; }
+
+/* ---------- the timer lives in the top bar ---------- */
+.bar-timer { display: flex; gap: 6px; flex: none; }
+.bar-timer:empty { display: none; }
+.tpill { height: 48px; border: var(--b); border-radius: 12px; background: var(--ink); color: var(--yellow); box-shadow: var(--sh-s); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; }
+.tpill b { font-family: var(--head); font-size: 19px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.tpill i { font-style: normal; font-size: 13px; background: var(--yellow); color: var(--ink); border-radius: 6px; padding: 0 5px; }
+.tpill .ic { font-size: 15px; }
+.tpill.start { background: var(--yellow); color: var(--ink); }
+.tpill.ring { background: var(--red); color: var(--ink); animation: ring .6s ease-in-out 6; }
+.tpill:active { transform: translate(3px, 3px); box-shadow: none; }
+.cook .bar .ctl.grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- what is in the dish: one look per ingredient, with its key ---------- */
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.legend li { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 500; background: #fff; border: 2px solid var(--ink); border-radius: 999px; padding: 1px 8px 1px 3px; }
+.legend li.new { background: var(--yellow); font-weight: 700; }
+.legend .swatch { width: 20px; height: 20px; flex: none; }
+.dish-text .empty { font-size: 15px; opacity: .75; }
+
+/* ---------- the finished dish ---------- */
+.finished { margin: 14px 0; border: var(--b); border-radius: 14px; overflow: hidden; background: var(--peach); box-shadow: var(--sh-s); position: relative; }
+.hero-photo { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.finished figcaption { position: absolute; right: 8px; bottom: 8px; background: #fff; border: 2px solid var(--ink); border-radius: 6px; padding: 0 6px; font-size: 13px; font-weight: 700; }
+.finished.drawn { display: grid; place-items: center; min-height: 180px; }
+.finished.drawn img.dishart { width: 200px; height: 200px; grid-area: 1 / 1; }
+.finished.drawn .dish.big { grid-area: 1 / 1; border: 0; margin: 0; width: 100%; }
+.finished.drawn img.dishart:not(.missing) + .dish.big { visibility: hidden; }
+
+/* On a phone, a running timer takes the room: Ingredients shrinks to its icon. */
+#drawer-btn .ic { display: none; }
+@media (max-width: 719px) {
+  .cook .bar:has(.tpill) #drawer-btn { flex: 0 0 48px; padding: 0; }
+  .cook .bar:has(.tpill) #drawer-btn .ic { display: inline; font-size: 20px; }
+  .cook .bar:has(.tpill) #drawer-btn .lbl { display: none; }
+  .cook .bar:has(.tpill) .bar-timer { flex: 1; justify-content: center; }
+  .cook .bar:has(.tpill) #wake-btn { flex: 0 0 48px; padding: 0; }
+  .cook .bar:has(.tpill) #wake-btn .lbl { display: none; }
+  .cook .bar:has(.tpill) .tpill { padding: 0 9px; gap: 4px; }
 }

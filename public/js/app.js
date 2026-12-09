@@ -1,9 +1,10 @@
 // Chop Chop app: library, import, prep round, cook mode, finish. Vanilla modules, no build step.
-import { ACTION_LABEL, ACTION_LOOP } from "./core/parse.js";
+import { ACTION_LABEL, ACTION_LOOP, UNITS } from "./core/parse.js";
 import { amount, convertTemps, COMMON_PANS, panFactor, panAdvice } from "./core/units.js";
-import { loopSvg, dishSvg, vesselName, measureArt } from "./art.js";
+import { loopSvg, dishSvg, vesselName, measureArt, looksFor, swatchSvg } from "./art.js";
+import { dishKey, gearKey, miseKey } from "./core/artkeys.js";
 import { DEMOS } from "./demo.js";
-import { dropAmountBeforePlaceholder, validateRecipe } from "./core/recipe.js";
+import { applyEdit, dropAmountBeforePlaceholder, validateRecipe } from "./core/recipe.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $("#app");
@@ -59,8 +60,8 @@ function cacheRecipe(r) {
 
 async function getRecipe(id) {
   const demo = DEMOS.find((d) => d.id === id);
-  if (demo) return demo;
   const cached = cachedRecipes()[id];
+  if (demo) return cached && cached.edits ? cached : demo;
   if (cached) return cached;
   const r = await api(`/api/recipes/${id}`);
   cacheRecipe(r);
@@ -114,34 +115,57 @@ function checkLabel(c) {
 }
 
 // ---------- saved recipes ----------
-// Kept on the device and on the server, so the phone and the tablet share one list. Last write wins.
+// Kept on the device and on the server, so the phone and the tablet share one list. Each heart tap is queued
+// (cc.savedOps) and sent in order, also after pairing, so a quick on-off or two devices never lose a change.
 
 function savedList() { return store.get("saved", []); }
 function isSaved(id) { return savedList().some((x) => x.id === id); }
+function savedOps() { return store.get("savedOps", []); }
 
 function toggleSaved(id) {
   const on = !isSaved(id);
   const list = on ? [{ id, at: new Date().toISOString() }, ...savedList()] : savedList().filter((x) => x.id !== id);
   store.set("saved", list);
-  if (paired()) {
-    store.set("savedDirty", true);
-    api(`/api/saved/${encodeURIComponent(id)}`, { method: on ? "PUT" : "DELETE" })
-      .then((r) => { store.set("saved", r.saved); store.del("savedDirty"); })
-      .catch(() => { /* offline: pushed on the next sync */ });
-  }
+  store.set("savedOps", [...savedOps().filter((o) => o.id !== id), { id, op: on ? "put" : "del", at: Date.now(), sent: 0 }]);
+  flushSaved();
   return on;
+}
+
+let savedFlush = null;
+/** Send queued heart taps one at a time. A failure stops the run; the next sync tries again. */
+function flushSaved() {
+  if (!paired()) return Promise.resolve();
+  if (savedFlush) return savedFlush;
+  savedFlush = (async () => {
+    for (let guard = 0; guard < 100; guard++) {
+      const next = savedOps().find((o) => !o.sent);
+      if (!next) break;
+      try {
+        await api(`/api/saved/${encodeURIComponent(next.id)}`, { method: next.op === "put" ? "PUT" : "DELETE" });
+      } catch (e) {
+        // A refusal (a bad id) will never succeed: drop it so later taps still go. Offline or 5xx: try next sync.
+        if (!(e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429)) break;
+      }
+      store.set("savedOps", savedOps().map((o) => (o.id === next.id && o.at === next.at ? { ...o, sent: Date.now() } : o)));
+    }
+  })().finally(() => { savedFlush = null; });
+  return savedFlush;
 }
 
 async function syncSaved() {
   if (!paired()) return false;
+  await flushSaved();
   try {
     const before = JSON.stringify(savedList());
-    const r = store.get("savedDirty", false)
-      ? await api("/api/saved", { method: "PUT", body: JSON.stringify({ saved: savedList() }) })
-      : await api("/api/saved");
-    store.set("saved", r.saved);
-    store.del("savedDirty");
-    return JSON.stringify(r.saved) !== before;
+    const r = await api("/api/saved");
+    // The server's list can lag a fresh change by up to a minute: recent and unsent taps win over it.
+    const ops = savedOps().filter((o) => !o.sent || o.sent > Date.now() - 120000);
+    store.set("savedOps", ops);
+    const list = r.saved.filter((s) => !ops.some((o) => o.id === s.id));
+    for (const o of ops) if (o.op === "put") list.push({ id: o.id, at: new Date(o.at).toISOString() });
+    list.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    store.set("saved", list);
+    return JSON.stringify(list) !== before;
   } catch { return false; }
 }
 
@@ -190,10 +214,147 @@ function renderStepText(step, recipe, f, system) {
   return html;
 }
 
+// ---------- pictures ----------
+// Gear, prepped items and finished dishes come from the shared library at /art/<kind>/<slug>.svg. A picture not
+// drawn yet asks the Worker once per recipe to draw what is missing, then swaps in.
+
+function artImg(key, cls = "") {
+  if (!key) return `<span class="art ${cls} none" aria-hidden="true"></span>`;
+  return `<img class="art ${cls}" src="/art/${esc(key)}.svg" alt="" loading="lazy" decoding="async" data-art="${esc(key)}">`;
+}
+
+const artAsked = new Set();
+function bindArt(recipe) {
+  let asked = false;
+  const askOnce = () => {
+    if (asked || recipe.demo || !paired() || artAsked.has(recipe.id)) return;
+    asked = true;
+    artAsked.add(recipe.id);
+    api(`/api/recipes/${encodeURIComponent(recipe.id)}/art`, { method: "POST", body: "{}" }).then((r) => {
+      const have = new Set(r.have || []);
+      app.querySelectorAll("img.art.missing[data-art]").forEach((im) => {
+        if (!have.has(im.dataset.art)) return;
+        im.classList.remove("missing");
+        im.src = `/art/${im.dataset.art}.svg?v=${Date.now()}`;
+      });
+    }).catch(() => {});
+  };
+  app.querySelectorAll("img.art[data-art]").forEach((im) => {
+    const fail = () => { im.classList.add("missing"); askOnce(); };
+    if (im.complete && im.naturalWidth === 0 && im.currentSrc) fail();
+    else im.addEventListener("error", fail, { once: true });
+  });
+}
+
+// ---------- the original recipe and the cook's fixes ----------
+
+/** A link to the creator's page that scrolls to the line and highlights it (a text fragment), or "" for demos. */
+function originalHref(recipe, line) {
+  const url = recipe.credit && recipe.credit.url;
+  if (!url) return "";
+  const words = String(line || "").replace(/[\[\]()*_]/g, " ").split(/\s+/).filter(Boolean).slice(0, 6).join(" ");
+  if (!words) return url;
+  const frag = encodeURIComponent(words).replace(/-/g, "%2D").replace(/,/g, "%2C").replace(/&/g, "%26");
+  return `${url.split("#")[0]}#:~:text=${frag}`;
+}
+
+function originalButton(recipe, line) {
+  const href = originalHref(recipe, line);
+  return href
+    ? `<a class="btn small" href="${esc(href)}" target="_blank" rel="noopener noreferrer">See original ↗</a>`
+    : `<button class="btn small" type="button" data-orig-line="${esc(line || "")}">See original</button>`;
+}
+
+function unitOptions(current) {
+  return ["", ...UNITS].map((u) => `<option value="${esc(u)}" ${u === (current || "") ? "selected" : ""}>${u ? esc(u) : "no unit"}</option>`).join("");
+}
+
+/** The inline fix form for one check. kind "amount": the amount a step uses. kind "place": put the ingredient in a step. */
+function fixForm(recipe, kind, ref, stepNo) {
+  const ing = ingMap(recipe)[ref] || {};
+  if (kind === "amount") {
+    const step = recipe.steps[stepNo - 1] || { text: "", ingredients: [] };
+    const si = (step.ingredients || []).find((x) => x.ref === ref) || {};
+    return `<form class="fix" data-form="${esc(ref)}" data-kind="amount" data-step="${stepNo}" hidden>
+      <div class="fix-row"><label>Amount<input name="qty" inputmode="decimal" value="${si.qty ?? ""}"></label>
+      <label>Unit<select name="unit">${unitOptions(si.unit || ing.unit)}</select></label></div>
+      <label>Ingredient<input name="name" value="${esc(ing.name || "")}" maxlength="120"></label>
+      <label>Step ${stepNo} words<textarea name="text" rows="3" maxlength="600">${esc(step.text)}</textarea></label>
+      <p class="hint">Words in {braces} show the amount chip. Keep {${esc(ref)}} where the ${esc(ing.name || "ingredient")} goes.</p>
+      <p class="fix-err" role="alert"></p>
+      <div class="fix-row"><button class="btn small primary" type="submit">Save fix</button><button class="btn small" type="button" data-cancel>Cancel</button></div>
+    </form>`;
+  }
+  const name = String(ing.name || "").toLowerCase().split(" ").pop();
+  const guess = Math.max(1, recipe.steps.findIndex((s) => name && s.text.toLowerCase().includes(name)) + 1);
+  return `<form class="fix" data-form="${esc(ref)}" data-kind="place" hidden>
+    <label>Which step uses it?<select name="step">${recipe.steps.map((s, i) => `<option value="${i + 1}" ${i + 1 === guess ? "selected" : ""}>Step ${i + 1}: ${esc(s.text.replace(/\{([a-z0-9-]+)\}/g, (_, r) => ingMap(recipe)[r]?.name || r).slice(0, 50))}</option>`).join("")}</select></label>
+    <div class="fix-row"><label>Amount<input name="qty" inputmode="decimal" value="${ing.qty ?? ""}"></label>
+    <label>Unit<select name="unit">${unitOptions(ing.unit)}</select></label></div>
+    <p class="fix-err" role="alert"></p>
+    <div class="fix-row"><button class="btn small primary" type="submit">Save fix</button><button class="btn small" type="button" data-cancel>Cancel</button></div>
+  </form>`;
+}
+
+let savingFix = null; // a fix in flight: "Looks right" waits for it, so it never writes back an older copy
+
+/** Save the edits: on the server for imported recipes, on this device for demos. Returns the fixed recipe. */
+async function saveEdits(recipe, edits) {
+  let r = recipe;
+  if (recipe.demo || !paired()) {
+    for (const e of edits) r = { ...applyEdit(r, e), demo: recipe.demo };
+  } else {
+    savingFix = api(`/api/recipes/${encodeURIComponent(recipe.id)}`, { method: "PATCH", body: JSON.stringify({ edits }) });
+    try { r = await savingFix; } finally { savingFix = null; }
+  }
+  cacheRecipe(r);
+  return r;
+}
+
+function bindFixes(recipe, after) {
+  app.querySelectorAll("[data-fix]").forEach((b) => b.addEventListener("click", () => {
+    const f = app.querySelector(`form.fix[data-form="${CSS.escape(b.dataset.fix)}"]`);
+    if (!f) return;
+    f.hidden = !f.hidden;
+    if (!f.hidden) f.querySelector("input, select, textarea")?.focus();
+  }));
+  app.querySelectorAll("[data-orig-line]").forEach((b) => b.addEventListener("click", () => openOriginal(recipe, b.dataset.origLine)));
+  app.querySelectorAll("form.fix").forEach((f) => {
+    f.querySelector("[data-cancel]").addEventListener("click", () => { f.hidden = true; });
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f);
+      const ref = f.dataset.form;
+      const qtyRaw = String(fd.get("qty") || "").trim().replace(",", ".");
+      const qty = qtyRaw === "" ? null : Number(qtyRaw);
+      const err = f.querySelector(".fix-err");
+      if (qtyRaw !== "" && !Number.isFinite(qty)) { err.textContent = "The amount must be a number, like 1.5."; return; }
+      const edits = [];
+      if (f.dataset.kind === "amount") {
+        const stepNo = Number(f.dataset.step);
+        const text = String(fd.get("text") || "").trim();
+        if (text && text !== recipe.steps[stepNo - 1].text) edits.push({ op: "text", step: stepNo, text });
+        edits.push({ op: "amount", ref, step: stepNo, qty, unit: fd.get("unit") || "", name: String(fd.get("name") || "") });
+      } else {
+        edits.push({ op: "place", ref, step: Number(fd.get("step")), qty, unit: fd.get("unit") || "" });
+      }
+      f.querySelector("[type=submit]").disabled = true;
+      try {
+        await saveEdits(recipe, edits);
+        after();
+      } catch (x) {
+        err.textContent = x.message || "Could not save the fix.";
+        f.querySelector("[type=submit]").disabled = false;
+      }
+    });
+  });
+}
+
 // ---------- screens ----------
 
 let wakeLock = null;
 let timerTick = null;
+let timerOffer = null; // the current step's timer, offered in the top bar until it runs
 
 let wakeWanted = false;
 let wakePending = null;
@@ -202,7 +363,7 @@ let wakePending = null;
 const native = window.ChopChopAndroid || null;
 let nativeWake = false;
 function buzz(pattern) {
-  if (native && native.vibrate) { try { native.vibrate(JSON.stringify(pattern)); } catch { /* ignore */ } return; }
+  if (native && native.vibrate) { try { native.vibrate(JSON.stringify([].concat(pattern))); } catch { /* ignore */ } return; }
   if ("vibrate" in navigator && navigator.userActivation?.hasBeenActive) navigator.vibrate(pattern);
 }
 
@@ -237,7 +398,8 @@ function renderWakeButton() {
   if (!b) return;
   const on = native ? nativeWake : !!wakeLock;
   b.classList.toggle("on", on);
-  b.textContent = on ? "☀ On" : "☀ Off";
+  b.innerHTML = `☀<span class="lbl"> ${on ? "On" : "Off"}</span>`;
+  b.setAttribute("aria-label", `Keep the screen on: ${on ? "on" : "off"}`);
   b.setAttribute("aria-pressed", on ? "true" : "false");
 }
 
@@ -252,7 +414,7 @@ function logo() {
 
 async function renderLibrary(message = "", tab = "all") {
   wake(false);
-  const all = Object.values(cachedRecipes()).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const all = Object.values(cachedRecipes()).filter((r) => !r.demo).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   const saved = savedList();
   const byId = Object.fromEntries([...all, ...DEMOS].map((r) => [r.id, r]));
   const savedRecipes = saved.map((x) => byId[x.id]).filter(Boolean);
@@ -273,7 +435,7 @@ async function renderLibrary(message = "", tab = "all") {
           </div>
           <p class="hint" id="status-line">${paired() ? "Checking…" : "This device is not paired yet, so importing is off. The two demo recipes work now."}</p>
         </form>
-        <div id="import-state">${message}</div>
+        <div id="import-state">${message || importHtml}</div>
       </div>
       <div class="lib-main">
         <nav class="tabs" aria-label="Recipe lists">
@@ -317,7 +479,7 @@ async function syncLibrary(tab = "all") {
   try {
     const { recipes } = await api("/api/recipes");
     const cached = cachedRecipes();
-    const missing = recipes.filter((r) => !cached[r.id]).slice(0, 60);
+    const missing = recipes.filter((r) => !cached[r.id] || (r.updated_at && cached[r.id].updated_at !== r.updated_at)).slice(0, 60);
     for (let i = 0; i < missing.length; i += 6) {
       const got = await Promise.all(missing.slice(i, i + 6).map((r) => api(`/api/recipes/${r.id}`).catch(() => null)));
       got.filter(Boolean).forEach(cacheRecipe);
@@ -328,14 +490,22 @@ async function syncLibrary(tab = "all") {
   } catch { /* offline */ }
 }
 
+// The import panel's content lives here, so a library re-render during an import (a heart tap, a sync) keeps it.
+let importHtml = "";
+function setImportState(html) {
+  importHtml = html;
+  const el = $("#import-state");
+  if (el) el.innerHTML = html;
+}
+
 async function doImport(link) {
-  const state = $("#import-state");
   const steps = ["Fetching the page", "Reading the recipe", "Rewriting into steps", "Checking every amount"];
   let i = 0;
-  state.innerHTML = `<div class="work busy"><b>Importing…</b><ul>${steps.map((s, n) => `<li class="${n ? "" : "now"}">${esc(s)}</li>`).join("")}</ul></div>`;
+  const busy = () => `<div class="work busy"><b>Importing…</b><ul>${steps.map((s, n) => `<li class="${n < i ? "done" : n === i ? "now" : ""}">${esc(s)}</li>`).join("")}</ul></div>`;
+  setImportState(busy());
   const timer = setInterval(() => {
     i = Math.min(steps.length - 1, i + 1);
-    state.querySelectorAll("li").forEach((li, n) => { li.className = n < i ? "done" : n === i ? "now" : ""; });
+    setImportState(busy());
   }, 1800);
   try {
     const { recipe, cached } = await api("/api/import", { method: "POST", body: JSON.stringify({ url: link.trim() }) });
@@ -343,7 +513,7 @@ async function doImport(link) {
     cacheRecipe(recipe);
     const c = checksFor(recipe);
     const label = checkLabel(c);
-    state.innerHTML = `<a class="work ${c.total ? "check" : "ready"}" href="#/r/${recipe.id}${c.total ? "/check" : ""}">
+    setImportState(`<a class="work ${c.total ? "check" : "ready"}" href="#/r/${recipe.id}${c.total ? "/check" : ""}">
       <b>${esc(recipe.title)} · ${c.total ? `ready, ${esc(label)}` : "ready"}</b>
       <ul>
         <li><span class="tick">✓</span>${recipe.ingredients.length} ingredients, ${recipe.steps.length} steps${cached ? " (already in your library)" : ""}</li>
@@ -351,10 +521,10 @@ async function doImport(link) {
         ${c.places.length ? `<li><span class="tick flag">?</span>${plural(c.places.length, "ingredient's amount is", "ingredients' amounts are")} in no step. Add ${c.places.length === 1 ? "it" : "them"} where the original says.</li>` : ""}
         <li><span class="tick">✓</span>${recipe.model === "stub" ? "Built-in rewrite (no AI)" : `Rewritten by ${recipe.model.includes("haiku") ? "Haiku" : "Sonnet"} for $${recipe.cost_usd.toFixed(4)}`}</li>
         ${(recipe.notes || []).map((n) => `<li><span class="tick flag">!</span>${esc(n)}</li>`).join("")}
-      </ul><span class="go">Open ▶</span></a>`;
+      </ul><span class="go">Open ▶</span></a>`);
   } catch (e) {
     clearInterval(timer);
-    state.innerHTML = `<div class="work failed"><b>Could not import that link</b><p>${esc(e.message)}</p><p class="hint">Photo and screenshot import come in the next milestone. For now, try another site's version of the recipe.</p></div>`;
+    setImportState(`<div class="work failed"><b>Could not import that link</b><p>${esc(e.message)}</p><p class="hint">Try another site's version of the recipe.</p></div>`);
   }
 }
 
@@ -383,8 +553,12 @@ async function renderPrep(id, focus = "") {
       ${checks.total ? `<div class="checkbox-panel" id="checks" tabindex="-1">
         <b>${esc(checkLabel(checks))} before you cook</b>
         ${toCheck.length ? `<p class="hint">The AI guessed or split ${toCheck.length === 1 ? "this amount" : "these amounts"}. Compare with the creator's line, then confirm.</p>` : ""}
-        ${toCheck.map((g) => `<div class="checkrow"><span class="amt guess">${esc(stepAmount(recipe.steps[g.step - 1].ingredients.find((x) => x.ref === g.ref) || {}, map[g.ref], f, sys) || "?")}</span> ${esc(map[g.ref]?.name || g.ref)} <span class="where">step ${g.step}</span><small>original: “${esc(map[g.ref]?.source_text || "")}”</small><button class="btn small" data-confirm="${esc(g.ref)}">Looks right</button></div>`).join("")}
-        ${missing.map((m) => `<div class="checkrow"><span class="tick flag">?</span> ${esc(map[m]?.source_text || m)} <small>This amount is in no step, so cook mode will not show it. Add it where the original says.</small><button class="btn small" data-confirm="missing:${esc(m)}">Got it</button></div>`).join("")}
+        ${toCheck.map((g) => `<div class="checkrow"><span class="amt guess">${esc(stepAmount(recipe.steps[g.step - 1].ingredients.find((x) => x.ref === g.ref) || {}, map[g.ref], f, sys) || "?")}</span> ${esc(map[g.ref]?.name || g.ref)} <span class="where">step ${g.step}</span><small>original: “${esc(map[g.ref]?.source_text || "")}”</small>
+          <div class="row-actions">${originalButton(recipe, map[g.ref]?.source_text)}<button class="btn small" type="button" data-fix="${esc(g.ref)}">Edit</button><button class="btn small primary" data-confirm="${esc(g.ref)}">Looks right</button></div>
+          ${fixForm(recipe, "amount", g.ref, g.step)}</div>`).join("")}
+        ${missing.map((m) => `<div class="checkrow"><span class="tick flag">?</span> ${esc(map[m]?.source_text || m)} <small>This amount is in no step, so cook mode will not show it. Add it where the original says.</small>
+          <div class="row-actions">${originalButton(recipe, map[m]?.source_text)}<button class="btn small" type="button" data-fix="${esc(m)}">Add to a step</button><button class="btn small" data-confirm="missing:${esc(m)}">Got it</button></div>
+          ${fixForm(recipe, "place", m)}</div>`).join("")}
       </div>` : ""}
       <div class="controls">
         ${recipe.servings ? `<div class="control"><span class="label">Serves</span><div class="stepper"><button class="ctl" data-serv="-1" aria-label="Fewer servings">−</button><b id="serv">${servings}</b><button class="ctl" data-serv="1" aria-label="More servings">+</button></div></div>` : ""}
@@ -393,14 +567,14 @@ async function renderPrep(id, focus = "") {
       </div>
       ${Math.abs(f - 1) > 0.01 ? `<p class="scaled">Amounts scaled ×${f.toFixed(2)}</p>` : ""}
       <h2 class="section">Gear</h2>
-      <div class="gear">${(recipe.gear || []).map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</div>
+      <div class="gear">${(recipe.gear || []).map((g) => `<figure class="gearcard">${artImg(gearKey(g))}<figcaption>${esc(g)}</figcaption></figure>`).join("")}</div>
       </div><div class="prep-b">
       <h2 class="section">Mise en place</h2>
       <ul class="mise">
         ${recipe.ingredients.map((ing) => {
           const a = amount(ing, f, sys).text;
           const done = s.used.includes(ing.id);
-          return `<li><label><input type="checkbox" data-mise="${esc(ing.id)}" ${done ? "checked" : ""}><span class="box"></span><span>${a ? `<button class="amt" data-ref="${esc(ing.id)}" data-total="1">${esc(a)}</button> ` : ""}${esc(ing.name)}${ing.note ? ` <small>${esc(ing.note)}</small>` : ""}</span></label></li>`;
+          return `<li><label><input type="checkbox" data-mise="${esc(ing.id)}" ${done ? "checked" : ""}><span class="box"></span>${artImg(miseKey(ing.name, ing.note), "thumb")}<span>${a ? `<button class="amt" data-ref="${esc(ing.id)}" data-total="1">${esc(a)}</button> ` : ""}${esc(ing.name)}${ing.note ? ` <small>${esc(ing.note)}</small>` : ""}</span></label></li>`;
         }).join("")}
       </ul>
       </div></div>
@@ -422,6 +596,8 @@ async function renderPrep(id, focus = "") {
   $("#orig-btn").addEventListener("click", () => openOriginal(recipe));
   bindAmountTaps(recipe, f, sys);
   bindSaveButtons(app, () => renderPrep(id));
+  bindFixes(recipe, () => renderPrep(id, "check"));
+  bindArt(recipe);
   const panel = $("#checks");
   if (focus === "check" && panel) {
     panel.scrollIntoView({ block: "center" });
@@ -434,16 +610,18 @@ function confirmRef(recipe, ref, after) {
   const s = session(recipe.id);
   saveSession(recipe.id, { confirmed: [...new Set([...s.confirmed, ref])] });
   if (!recipe.demo && paired()) {
-    api(`/api/recipes/${recipe.id}/checks`, { method: "PUT", body: JSON.stringify({ confirmed: [...confirmedSet(recipe)] }) })
-      .then((r) => { recipe.confirmed = r.confirmed; cacheRecipe(recipe); }).catch(() => {});
+    Promise.resolve(savingFix).catch(() => {})
+      .then(() => api(`/api/recipes/${recipe.id}/checks`, { method: "PUT", body: JSON.stringify({ add: [ref] }) }))
+      .then((r) => { const c = cachedRecipes()[recipe.id] || recipe; c.confirmed = r.confirmed; cacheRecipe(c); }).catch(() => {});
   }
   after();
 }
 
-function openOriginal(recipe) {
+function openOriginal(recipe, mark = "") {
+  const lines = recipe.source_ingredient_lines || recipe.ingredients.map((i) => i.source_text).filter(Boolean);
   openSheet(`<h2>Original recipe</h2>
     <p class="hint">The creator's ingredient lines, as published. The method is on their page.</p>
-    <ul class="orig">${(recipe.source_ingredient_lines || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
+    <ul class="orig">${lines.map((l) => `<li class="${mark && l.trim() === mark.trim() ? "mark" : ""}">${esc(l)}</li>`).join("")}</ul>
     ${recipe.credit.url ? `<a class="btn primary block" href="${esc(recipe.credit.url)}" target="_blank" rel="noopener noreferrer">Open ${esc(recipe.credit.site || "the creator's page")} ↗</a>` : `<p class="hint">Demo recipe: invented for Chop Chop.</p>`}
     ${recipe.model ? `<p class="hint">Steps rewritten by ${recipe.model === "stub" ? "Chop Chop's built-in rewrite" : esc(recipe.model)}. AI can make mistakes: check dashed amounts against these lines.</p>` : ""}`);
 }
@@ -494,8 +672,7 @@ async function renderCook(id, n) {
   const prev = n > 0 ? recipe.steps[n - 1] : null;
   const prevSet = new Set(prev && prev.dish_after.vessel === step.dish_after.vessel ? prev.dish_after.contents : []);
   const contents = stepIngredients(recipe, step);
-  const added = contents.filter((i) => !prevSet.has(i.id)).map((i) => i.name);
-  const kept = contents.filter((i) => prevSet.has(i.id)).map((i) => i.name);
+  const looks = looksFor(contents);
   const measures = (step.ingredients || [])
     .filter((si) => si.qty !== null && si.qty !== undefined)
     .slice(0, 3)
@@ -507,13 +684,13 @@ async function renderCook(id, n) {
     }).join("");
   // When the step already opens with its verb ("Dice the onion"), the text itself is the headline.
   const lead = step.text.trim().toLowerCase().startsWith(verb.toLowerCase());
-  const next = recipe.steps[n + 1];
-  const timerLabel = step.timer_sec ? fmt(step.timer_sec) : "";
+  timerOffer = step.timer_sec ? { recipeId: id, step: n, label: `${recipe.title.slice(0, 28)}, step ${n + 1}: ${verb}`, seconds: step.timer_sec } : null;
   app.innerHTML = `
     <section class="screen cook" data-step="${n}">
       <div class="bar">
         <a class="ctl" href="${n ? `#/cook/${esc(id)}/${n - 1}` : `#/r/${esc(id)}`}" aria-label="Previous step">◀</a>
-        <button class="ctl grow" id="drawer-btn">Ingredients</button>
+        <button class="ctl grow" id="drawer-btn" aria-label="Ingredients"><span class="ic" aria-hidden="true">☰</span><span class="lbl">Ingredients</span></button>
+        <div class="bar-timer" id="bar-timer"></div>
         <button class="ctl" id="wake-btn" aria-pressed="false">☀</button>
       </div>
       <button class="progress" id="progress" aria-label="Step ${n + 1} of ${total}. Show all steps.">
@@ -530,17 +707,15 @@ async function renderCook(id, n) {
             </div>
             <div class="loop">${loopSvg(loop)}</div>
           </article>
-          ${step.timer_sec ? `<button class="timer-start" id="timer-start">⏱ Start ${timerLabel} timer</button>` : ""}
-          <div id="timers"></div>
           ${(step.tips || []).map((t) => `<div class="tipchip"><span class="h">${t.source === "recipe" ? "Tip from the recipe" : "AI tip"}</span>${esc(t.text)}</div>`).join("")}
         </div>
         <div class="col-side">
           ${measures ? `<div class="measures">${measures}</div>` : ""}
           <div class="dish">
-            <div class="dish-text"><b>${esc(vesselName(step.dish_after.vessel))}</b><span>${kept.length ? `✓ ${esc(kept.join(", "))}` : ""}${added.map((a) => ` <b class="plus">+ ${esc(a)}</b>`).join("")}${!kept.length && !added.length ? "empty for now" : ""}</span></div>
+            <div class="dish-text"><b>${esc(vesselName(step.dish_after.vessel))}</b>
+              ${contents.length ? `<ul class="legend">${contents.map((c, i) => `<li class="${prevSet.has(c.id) ? "" : "new"}">${swatchSvg(looks[i])}<span>${prevSet.has(c.id) ? "" : "+ "}${esc(c.name)}</span></li>`).join("")}</ul>` : `<span class="empty">Empty for now</span>`}</div>
             ${dishSvg(step.dish_after.vessel, contents)}
           </div>
-          ${next ? `<div class="peek"><span class="h">Up next</span>${esc((ACTION_LABEL[next.action] || "") + ": " + next.text.replace(/\{([a-z0-9-]+)\}/g, (_, r) => map[r]?.name || r))}</div>` : `<div class="peek"><span class="h">Up next</span>Plate up and enjoy</div>`}
         </div>
       </div>
       <div class="foot"><a class="next" href="#/cook/${esc(id)}/${n + 1}">${n + 1 < total ? "Done, next ▶" : "Finish ▶"}</a></div>
@@ -549,11 +724,9 @@ async function renderCook(id, n) {
   $("#wake-btn").addEventListener("click", () => { const on = !(native ? nativeWake : wakeLock); saveSettings({ wake: on }); wake(on); });
   $("#drawer-btn").addEventListener("click", () => openDrawer(recipe, f, sys));
   $("#progress").addEventListener("click", () => openStepList(recipe, n));
-  const ts = $("#timer-start");
-  if (ts) ts.addEventListener("click", () => {
-    startTimer({ recipeId: id, step: n, label: `Step ${n + 1}: ${verb}`, seconds: step.timer_sec });
-  });
   bindAmountTaps(recipe, f, sys);
+  // Each tap on Next unlocks sound again, so a timer still running after the app reloads can still beep.
+  app.querySelector(".foot .next")?.addEventListener("click", unlockAudio);
   tickTimers();
   if (n > 0) buzz(15);
 }
@@ -616,24 +789,52 @@ function startTimer({ recipeId, step, label, seconds }) {
   tickTimers();
 }
 
+function stopTimer(id) {
+  store.set("timers", store.get("timers", []).filter((t) => String(t.id) !== String(id)));
+  tickTimers();
+}
+
+function openTimerList() {
+  const now = Date.now();
+  const live = store.get("timers", []);
+  openSheet(`<h2>Timers</h2>${live.length ? live.map((t) => `<div class="timerbar${t.endsAt <= now ? " ring" : ""}"><span>${esc(t.label)}</span><span class="t" data-tleft="${t.id}">${t.endsAt <= now ? "Done" : fmt((t.endsAt - now) / 1000)}</span><button class="x" data-stop="${t.id}" aria-label="Stop timer">✕</button></div>`).join("") : `<p class="hint">No timers running.</p>`}
+    <p class="hint">Timers keep running when you move between steps.</p>`);
+  sheet.querySelectorAll("[data-stop]").forEach((b) => b.addEventListener("click", () => { stopTimer(b.dataset.stop); openTimerList(); }));
+}
+
+// Timers live in the top bar on every cook screen: the soonest one counts down, and the current step's own timer
+// waits there as a Start button. The bar is rebuilt only when its buttons change, so a tap is never lost mid-press.
 function tickTimers() {
-  const el = $("#timers");
   const timers = store.get("timers", []);
   const now = Date.now();
   // Drop timers that finished more than 10 minutes ago.
   const live = timers.filter((t) => t.endsAt > now - 600000);
   if (live.length !== timers.length) store.set("timers", live);
+  const el = $("#bar-timer");
   if (el) {
-    el.innerHTML = live.map((t) => {
+    const running = [...live].sort((a, b) => a.endsAt - b.endsAt);
+    const offer = timerOffer && !live.some((t) => t.recipeId === timerOffer.recipeId && t.step === timerOffer.step) ? timerOffer : null;
+    const sig = `${running.map((t) => t.id).join(",")}|${offer ? `${offer.recipeId}:${offer.step}` : ""}`;
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = (running.length ? `<button class="tpill" id="timer-list"><span class="ic">⏱</span><b></b>${running.length > 1 ? `<i>+${running.length - 1}</i>` : ""}</button>` : "")
+        + (offer ? `<button class="tpill start" id="timer-start" aria-label="Start a ${fmt(offer.seconds)} timer"><span class="ic">▶</span><b>${fmt(offer.seconds)}</b></button>` : "");
+      $("#timer-list")?.addEventListener("click", openTimerList);
+      $("#timer-start")?.addEventListener("click", () => startTimer(timerOffer));
+    }
+    if (running.length) {
+      const t = running[0];
       const left = (t.endsAt - now) / 1000;
-      const done = left <= 0;
-      return `<div class="timerbar${done ? " ring" : ""}"><span>${esc(t.label)}</span><span class="t">${done ? "Done" : fmt(left)}</span><button class="x" data-stop="${t.id}" aria-label="Stop timer">✕</button></div>`;
-    }).join("");
-    el.querySelectorAll("[data-stop]").forEach((b) => b.addEventListener("click", () => {
-      store.set("timers", store.get("timers", []).filter((t) => String(t.id) !== b.dataset.stop));
-      tickTimers();
-    }));
+      const b = $("#timer-list");
+      b.querySelector("b").textContent = left <= 0 ? "Done" : fmt(left);
+      b.classList.toggle("ring", left <= 0);
+      b.setAttribute("aria-label", `${t.label}: ${left <= 0 ? "done" : `${fmt(left)} left`}. Show timers.`);
+    }
   }
+  sheet.querySelectorAll("[data-tleft]").forEach((s) => {
+    const t = live.find((x) => String(x.id) === s.dataset.tleft);
+    if (t) s.textContent = t.endsAt <= now ? "Done" : fmt((t.endsAt - now) / 1000);
+  });
   for (const t of live) {
     if (t.endsAt <= now && !t.rang) {
       t.rang = true;
@@ -660,7 +861,9 @@ async function renderDone(id) {
       <div class="plated card">
         <span class="stepno mint">PLATED</span>
         <h1 class="title">${esc(recipe.title)}</h1>
-        <div class="dish big">${dishSvg(last.dish_after.vessel, stepIngredients(recipe, last))}</div>
+        ${recipe.image && recipe.image.startsWith("/art/hero/")
+          ? `<figure class="finished"><img class="hero-photo" src="${esc(recipe.image)}" alt="${esc(recipe.title)}, as the creator served it"><figcaption>Photo: ${esc(recipe.credit.site || "the creator")}</figcaption></figure>`
+          : `<figure class="finished drawn">${artImg(dishKey(recipe.title), "dishart")}<div class="dish big">${dishSvg(last.dish_after.vessel, stepIngredients(recipe, last))}</div></figure>`}
         <p>${recipe.steps.length} steps${mins !== null ? ` in ${mins} minute${mins === 1 ? "" : "s"}` : ""}.</p>
         <p class="credit">Recipe by <b>${esc(recipe.credit.author || recipe.credit.site || "the creator")}</b>${recipe.credit.url ? ` · <a href="${esc(recipe.credit.url)}" target="_blank" rel="noopener noreferrer">their page ↗</a>` : ""}</p>
         <label class="label" for="note">Note for next time</label>
@@ -669,6 +872,7 @@ async function renderDone(id) {
       <div class="foot two"><a class="btn" href="#/r/${esc(id)}" id="again">Cook again</a>${saveButton(id, true)}<a class="next" href="#/">Library ▶</a></div>
     </section>`;
   bindSaveButtons(app, () => renderDone(id));
+  bindArt(recipe);
   $("#note").addEventListener("input", (e) => store.set(`note.${id}`, e.target.value));
   $("#again").addEventListener("click", () => saveSession(id, { step: 0, started: null, used: [] }));
   saveSession(id, { step: 0, started: null });
@@ -750,11 +954,18 @@ sheet.addEventListener("click", (e) => { if (e.target === sheet) closeSheet(); }
 
 // ---------- routing ----------
 
+function safeDecode(s) { try { return decodeURIComponent(s); } catch { return s.replace(/%/g, ""); } }
+
 function route() {
   closeSheet();
   const h = location.hash;
   const pair = h.match(/^#pair=([A-Za-z0-9_-]{16,100})(?:&name=([\w%.' -]{1,60}))?(&go=1)?$/);
-  if (pair) return renderPair(pair[1], pair[2] ? decodeURIComponent(pair[2]) : "", !!pair[3]);
+  if (pair && paired()) {
+    // Already paired: a reopened or restored pairing link must not try a used code again.
+    history.replaceState(null, "", "/#/");
+    return renderLibrary("This device is already paired.");
+  }
+  if (pair) return renderPair(pair[1], pair[2] ? safeDecode(pair[2]) : "", !!pair[3]);
   if (h === "#/saved") return renderLibrary("", "saved");
   let m = h.match(/^#\/r\/([\w-]+)(\/check)?$/);
   if (m) return renderPrep(m[1], m[2] ? "check" : "");

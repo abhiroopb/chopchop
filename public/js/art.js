@@ -63,13 +63,6 @@ export function loopSvg(loop) {
 
 // ---------- dish strip ----------
 
-const SPRITE_COLORS = {
-  veg: ["#E2553F", "#FF9F43", "#7BC96F"], aromatic: ["#F7E6FF", "#FFF4D6"], herb: ["#3DAA5C", "#6CCB5F"],
-  liquid: ["#8EC5FF"], dairy: ["#FFF4D6", "#FFE08A"], fat: ["#FFD93D"], grain: ["#F5D28A", "#E9C46A"],
-  protein: ["#B5651D", "#D9895B"], sweet: ["#7B3F00", "#F4A261"], flour: ["#FFFFFF", "#F3EEE3"], spice: ["#C0392B", "#8E5A2B", "#333"],
-  egg: ["#FFC93C"], sauce: ["#C0392B"], other: ["#C4B5FD", "#FFC9A8"],
-};
-
 function hash(s) {
   let h = 2166136261;
   for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
@@ -81,48 +74,129 @@ function rng(seed) {
   return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) % 1000) / 1000; };
 }
 
-/** Sprites for one ingredient, scattered inside an ellipse (cx, cy, rx, ry). */
-function sprites(item, area, idx) {
-  const cat = item.category || "other";
-  const colors = SPRITE_COLORS[cat] || SPRITE_COLORS.other;
+// Each ingredient gets its own look in the dish: a shape that says what it is (rings for onion, wedges for tomato,
+// leaves for herbs) and its real colour. Two items in one dish never share a look: a clash takes the next colour.
+const LOOKS = [
+  [/\bpur[eé]e|passata|tomato paste/, "liquid", "#C0392B", "#E2553F"],
+  [/\bwine|port\b|sherry/, "liquid", "#8E1B3A", "#B03A5B"],
+  [/\bsoy|tamari|worcestershire|fish sauce|oyster sauce|balsamic|vinegar/, "liquid", "#5A2E0E", "#7B3F00"],
+  [/\bstock|broth|dashi/, "liquid", "#E8B96A", "#F5D28A"],
+  [/\bcoconut milk|milk|cream|yogurt|yoghurt|buttermilk/, "liquid", "#FFFFFF", "#FFF4D6"],
+  [/\bwater/, "liquid", "#8EC5FF", "#BFE0FF"],
+  [/\bsauce|paste|curry|salsa|gochujang|miso/, "liquid", "#C0392B", "#E2553F"],
+  [/\bred onion|shallot/, "ring", "#C4B5FD", "#E2553F"],
+  [/\bonion|leek|scallion|spring onion|green onion/, "ring", "#F7E6FF", "#FFFFFF"],
+  [/\bgarlic/, "clove", "#FFF4D6", "#F3EEE3"],
+  [/\bginger|galangal/, "chunk", "#F5D28A", "#E9C46A"],
+  [/\bcherry tomato/, "round", "#E2553F", "#FF6B6B"],
+  [/\btomato|passata/, "wedge", "#E2553F", "#FF6B6B"],
+  [/\bcarrot|sweet potato|squash|pumpkin/, "round", "#FF9F43", "#F4A261"],
+  [/\bred (bell )?pepper|capsicum/, "strip", "#E2553F", "#FF6B6B"],
+  [/\bchil(l)?i|jalape|chile/, "ring", "#E2553F", "#3DAA5C"],
+  [/\b(green|bell) pepper|zucchini|courgette|cucumber|celery|broccoli|bean sprout|pea\b|peas\b|edamame/, "cube", "#7BC96F", "#9BD45A"],
+  [/\bpotato/, "cube", "#F5D28A", "#FFF4D6"],
+  [/\bmushroom/, "cap", "#C9A27E", "#8E6B4E"],
+  [/\bbeef|lamb|pork|steak|mince|sausage|bacon|pancetta|chorizo|ham\b/, "chunk", "#8B4A2B", "#B5651D"],
+  [/\bchicken|turkey|tofu/, "chunk", "#F2C48D", "#FFE3B8"],
+  [/\bsalmon|fish|shrimp|prawn|tuna|cod/, "chunk", "#FF9E80", "#FFC9A8"],
+  [/\bpasta|noodle|spaghetti|linguine|macaroni|lasagn/, "noodle", "#F5D28A", "#E9C46A"],
+  [/\brice|quinoa|couscous|bulgur|barley|oat/, "grain", "#FFF4D6", "#F3EEE3"],
+  [/\bchickpea/, "bean", "#E9C46A", "#F5D28A"],
+  [/\bblack bean/, "bean", "#333333", "#555555"],
+  [/\bbean|lentil/, "bean", "#B5651D", "#8E5A2B"],
+  [/\bspinach|kale|chard|lettuce|cabbage|basil|parsley|cilantro|coriander leaves|mint|dill|thyme|rosemary|oregano|herb|bay/, "leaf", "#3DAA5C", "#6CCB5F"],
+  [/\bcheese|parmesan|parmigiano|pecorino|mozzarella|cheddar|gruy/, "shred", "#FFE08A", "#FFD93D"],
+  [/\bbutter|ghee/, "pat", "#FFD93D", "#FFE08A"],
+  [/\begg/, "egg", "#FFC93C", "#FFFFFF"],
+  [/\bflour|cornstarch|cornflour|icing|powdered|baking (soda|powder)|yeast/, "dust", "#FFFFFF", "#F3EEE3"],
+  [/\bsugar|honey|syrup/, "dust", "#F4A261", "#FFF4D6"],
+  [/\bchocolate|cocoa/, "chunk", "#5A2E0E", "#7B3F00"],
+  [/\blemon/, "wedge", "#FFD93D", "#FFF4D6"],
+  [/\blime/, "wedge", "#9BD45A", "#7BC96F"],
+  [/\bapple|pear/, "wedge", "#F7E6A0", "#7BC96F"],
+  [/\bbanana/, "round", "#FFF4D6", "#FFD93D"],
+  [/\bberr|raspberr|strawberr|blueberr|cherr/, "round", "#C0392B", "#6A4C93"],
+  [/\bnut|almond|pecan|walnut|peanut|pistachio|cashew|sesame/, "bean", "#C89F6A", "#B5651D"],
+  [/\boil\b|olive oil/, "sheen", "#FFD93D", "#FFE08A"],
+  [/\bsalt|pepper|cumin|paprika|turmeric|cinnamon|spice|masala|chili powder|nutmeg|clove|cardamom|seasoning/, "dot", "#8E5A2B", "#C0392B"],
+];
+const CATEGORY_LOOK = {
+  veg: ["cube", "#7BC96F"], aromatic: ["clove", "#FFF4D6"], herb: ["leaf", "#3DAA5C"], liquid: ["liquid", "#8EC5FF"],
+  dairy: ["shred", "#FFF4D6"], fat: ["sheen", "#FFD93D"], grain: ["grain", "#F5D28A"], protein: ["chunk", "#B5651D"],
+  sweet: ["dust", "#F4A261"], flour: ["dust", "#FFFFFF"], spice: ["dot", "#8E5A2B"], egg: ["egg", "#FFC93C"],
+  sauce: ["liquid", "#C0392B"], other: ["cube", "#C4B5FD"],
+};
+const SPARE = ["#C4B5FD", "#7BE0C3", "#FF9F43", "#8EC5FF", "#FFC9A8", "#E2553F", "#3DAA5C", "#FFD93D", "#B5651D"];
+const POOLED = new Set(["liquid", "sheen"]);
+
+/** The look for each item in a dish, distinct within the dish: {shape, fill, fill2}. */
+export function looksFor(items) {
+  const used = new Set();
+  return items.map((it) => {
+    const name = String(it.name || it.id || "").toLowerCase();
+    const hit = LOOKS.find(([re]) => re.test(name));
+    let [shape, fill, fill2] = hit ? hit.slice(1) : [...(CATEGORY_LOOK[it.category] || CATEGORY_LOOK.other), null];
+    fill2 = fill2 || fill;
+    let n = hash(name) % SPARE.length;
+    for (let tries = 0; used.has(`${shape}|${fill}`) && tries < SPARE.length; tries++) { fill = SPARE[n]; fill2 = fill; n = (n + 1) % SPARE.length; }
+    used.add(`${shape}|${fill}`);
+    return { shape, fill, fill2 };
+  });
+}
+
+/** One piece of an ingredient at (x, y), size about 10. */
+function piece(look, x, y, r, i) {
+  const k = `stroke="${INK}" stroke-width="1.4" stroke-linejoin="round"`;
+  const col = i % 2 ? look.fill2 : look.fill;
+  const rot = Math.floor(r() * 180);
+  switch (look.shape) {
+    case "ring": return `<ellipse cx="${x}" cy="${y}" rx="6" ry="4.5" fill="none" stroke="${INK}" stroke-width="4.4"/><ellipse cx="${x}" cy="${y}" rx="6" ry="4.5" fill="none" stroke="${col}" stroke-width="2.4"/>`;
+    case "clove": return `<path d="M${x - 4} ${y + 3} q4 -10 8 0 q-4 3 -8 0z" fill="${col}" ${k}/>`;
+    case "wedge": return `<path d="M${x - 6} ${y + 3} a6 6 0 0 1 12 0 z" fill="${col}" ${k} transform="rotate(${rot} ${x} ${y})"/>`;
+    case "round": return `<circle cx="${x}" cy="${y}" r="5" fill="${col}" ${k}/><circle cx="${x}" cy="${y}" r="1.6" fill="${INK}" opacity=".25"/>`;
+    case "strip": return `<rect x="${x - 7}" y="${y - 2}" width="14" height="4" rx="2" fill="${col}" ${k} transform="rotate(${rot} ${x} ${y})"/>`;
+    case "cube": return `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" rx="1.6" fill="${col}" ${k} transform="rotate(${rot % 30} ${x} ${y})"/>`;
+    case "cap": return `<path d="M${x - 6} ${y} a6 5 0 0 1 12 0 z" fill="${col}" ${k}/><rect x="${x - 1.6}" y="${y}" width="3.2" height="4" fill="#F3EEE3" ${k}/>`;
+    case "chunk": return `<rect x="${x - 5.5}" y="${y - 4}" width="11" height="8" rx="2.5" fill="${col}" ${k} transform="rotate(${(rot % 60) - 30} ${x} ${y})"/>`;
+    case "noodle": return `<path d="M${x - 9} ${y} q4 -6 9 0 t9 0" fill="none" stroke="${INK}" stroke-width="4" stroke-linecap="round"/><path d="M${x - 9} ${y} q4 -6 9 0 t9 0" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>`;
+    case "grain": return `<ellipse cx="${x}" cy="${y}" rx="3" ry="1.6" fill="${col}" stroke="${INK}" stroke-width="1" transform="rotate(${rot} ${x} ${y})"/>`;
+    case "bean": return `<ellipse cx="${x}" cy="${y}" rx="4.5" ry="3.2" fill="${col}" ${k} transform="rotate(${rot} ${x} ${y})"/>`;
+    case "leaf": return `<path d="M${x} ${y} q5 -7 10 0 q-5 7 -10 0z" fill="${col}" ${k} transform="rotate(${rot} ${x + 5} ${y})"/>`;
+    case "shred": return `<path d="M${x - 5} ${y - 2} l10 3" stroke="${INK}" stroke-width="3.6" stroke-linecap="round"/><path d="M${x - 5} ${y - 2} l10 3" stroke="${col}" stroke-width="1.8" stroke-linecap="round"/>`;
+    case "pat": return `<rect x="${x - 6}" y="${y - 4}" width="12" height="8" rx="1.5" fill="${col}" ${k}/>`;
+    case "egg": return `<ellipse cx="${x}" cy="${y}" rx="9" ry="7" fill="#fff" ${k}/><circle cx="${x}" cy="${y}" r="4" fill="${look.fill}" ${k}/>`;
+    case "dust": return `<circle cx="${x}" cy="${y}" r="${2 + r() * 2}" fill="${col}" stroke="${INK}" stroke-width="1"/>`;
+    case "dot": return `<circle cx="${x}" cy="${y}" r="1.7" fill="${col}"/>`;
+    default: return `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" rx="1.8" fill="${col}" ${k}/>`;
+  }
+}
+
+/** Pieces for one ingredient, scattered inside an ellipse (cx, cy, rx, ry). */
+function sprites(item, look, area, idx) {
   const r = rng(hash(item.id || item.name) + idx * 97);
-  const pick = () => {
-    const a = r() * Math.PI * 2;
-    const d = Math.sqrt(r()) * 0.78;
-    return [area.cx + Math.cos(a) * area.rx * d, area.cy + Math.sin(a) * area.ry * d];
-  };
-  const col = () => colors[Math.floor(r() * colors.length)];
+  if (POOLED.has(look.shape)) {
+    const big = look.shape === "liquid";
+    return `<ellipse cx="${area.cx}" cy="${area.cy}" rx="${area.rx * (big ? 0.85 : 0.5)}" ry="${area.ry * (big ? 0.75 : 0.4)}" fill="${look.fill}" opacity="${big ? 0.85 : 0.6}"/>`;
+  }
+  const n = look.shape === "dot" || look.shape === "grain" ? 9 : look.shape === "egg" ? 1 : look.shape === "dust" ? 6 : 5;
   let out = "";
-  const n = cat === "liquid" || cat === "sauce" || cat === "fat" ? 1 : cat === "spice" ? 6 : 5;
   for (let i = 0; i < n; i++) {
-    const [x, y] = pick();
-    switch (cat) {
-      case "liquid": case "sauce": case "fat":
-        out += `<ellipse cx="${area.cx}" cy="${area.cy}" rx="${area.rx * (cat === "fat" ? 0.55 : 0.85)}" ry="${area.ry * (cat === "fat" ? 0.45 : 0.75)}" fill="${col()}" opacity="${cat === "fat" ? 0.55 : 0.8}"/>`;
-        break;
-      case "herb":
-        out += `<path d="M${x} ${y} q5 -7 10 0 q-5 7 -10 0z" fill="${col()}" stroke="${INK}" stroke-width="1.2" transform="rotate(${Math.floor(r() * 180)} ${x + 5} ${y})"/>`;
-        break;
-      case "grain":
-        out += `<path d="M${x} ${y} q8 -6 16 2" fill="none" stroke="${col()}" stroke-width="4" stroke-linecap="round"/><path d="M${x} ${y} q8 -6 16 2" fill="none" stroke="${INK}" stroke-width="1" stroke-linecap="round" opacity=".5"/>`;
-        break;
-      case "spice":
-        out += `<circle cx="${x}" cy="${y}" r="1.6" fill="${col()}"/>`;
-        break;
-      case "egg":
-        out += i ? "" : `<ellipse cx="${x}" cy="${y}" rx="10" ry="8" fill="#fff" stroke="${INK}" stroke-width="1.4"/><circle cx="${x}" cy="${y}" r="4.5" fill="${col()}" stroke="${INK}" stroke-width="1.2"/>`;
-        break;
-      case "flour": case "dairy":
-        out += `<circle cx="${x}" cy="${y}" r="${4 + r() * 3}" fill="${col()}" stroke="${INK}" stroke-width="1.2"/>`;
-        break;
-      case "protein": case "sweet":
-        out += `<rect x="${x - 5}" y="${y - 4}" width="10" height="8" rx="2.5" fill="${col()}" stroke="${INK}" stroke-width="1.3" transform="rotate(${Math.floor(r() * 60) - 30} ${x} ${y})"/>`;
-        break;
-      default:
-        out += `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" rx="1.8" fill="${col()}" stroke="${INK}" stroke-width="1.2"/>`;
-    }
+    const a = r() * Math.PI * 2;
+    const d = Math.sqrt(r()) * 0.75;
+    out += piece(look, area.cx + Math.cos(a) * area.rx * d, area.cy + Math.sin(a) * area.ry * d, r, i);
   }
   return out;
+}
+
+/** A small key swatch for one look, for the list beside the dish. */
+export function swatchSvg(look) {
+  const r = rng(7);
+  const inner = POOLED.has(look.shape)
+    ? `<circle cx="12" cy="12" r="8" fill="${look.fill}" ${S.replace("2.5", "2")}/>`
+    : look.shape === "egg" || look.shape === "dot" || look.shape === "grain" || look.shape === "dust"
+      ? [[8, 9], [15, 10], [11, 15]].map(([x, y], i) => piece(look, x, y, r, i)).join("").replace(/rx="9" ry="7"/, 'rx="7" ry="5.5"')
+      : piece(look, 12, 12, r, 0);
+  return `<svg viewBox="0 0 24 24" class="swatch" aria-hidden="true">${inner}</svg>`;
 }
 
 const VESSEL_ART = {
@@ -139,8 +213,9 @@ const VESSEL_NAME = { pan: "In the pan", pot: "In the pot", bowl: "In the bowl",
 export function dishSvg(vessel, items) {
   const art = VESSEL_ART[vessel] || VESSEL_ART.bowl;
   // Liquids first so solids sit on top.
-  const order = [...items].sort((a, b) => (["liquid", "sauce", "fat"].includes(b.category) ? 1 : 0) - (["liquid", "sauce", "fat"].includes(a.category) ? 1 : 0));
-  const inner = order.map((it, i) => sprites(it, art.area, i)).join("");
+  const looks = looksFor(items);
+  const order = items.map((it, i) => ({ it, look: looks[i] })).sort((a, b) => (POOLED.has(b.look.shape) ? 1 : 0) - (POOLED.has(a.look.shape) ? 1 : 0));
+  const inner = order.map(({ it, look }, i) => sprites(it, look, art.area, i)).join("");
   return `<svg viewBox="0 0 240 100" class="dish-svg" role="img" aria-label="${VESSEL_NAME[vessel] || "Dish"}">${art.back}${inner}</svg>`;
 }
 

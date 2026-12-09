@@ -64,8 +64,12 @@ export function normalizeUrl(raw) {
 }
 
 async function readCapped(response, max) {
+  return new TextDecoder("utf-8", { fatal: false }).decode(await readBytes(response, max));
+}
+
+async function readBytes(response, max) {
   const reader = response.body && response.body.getReader();
-  if (!reader) return "";
+  if (!reader) return new Uint8Array(0);
   const chunks = [];
   let total = 0;
   for (;;) {
@@ -74,14 +78,14 @@ async function readCapped(response, max) {
     total += value.byteLength;
     if (total > max) {
       try { await reader.cancel(); } catch { /* already closed */ }
-      throw new FetchRefused("page larger than 2 MB");
+      throw new FetchRefused(`larger than ${Math.round(max / 1048576)} MB`);
     }
     chunks.push(value);
   }
   const buf = new Uint8Array(total);
   let off = 0;
   for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
-  return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  return buf;
 }
 
 const BROWSER_HEADERS = {
@@ -129,6 +133,44 @@ export async function safeFetch(raw, { ownHost = "", fetchImpl = fetch, timeoutM
   }
 }
 
+export const MAX_IMAGE_BYTES = 1536 * 1024;
+const IMAGE_TYPES = /^image\/(jpeg|png|webp|avif|gif)$/i;
+
+/**
+ * Fetch the recipe's own photo with the same address rules as pages. Raster images only (never SVG, which can
+ * carry script), at most 1.5 MB. Returns {bytes, type}.
+ */
+export async function fetchImage(raw, { ownHost = "", fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
+  let url = checkUrl(raw, ownHost);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      let res;
+      try {
+        res = await fetchImpl(url.toString(), { redirect: "manual", signal: controller.signal,
+          headers: { ...BROWSER_HEADERS, accept: "image/avif,image/webp,image/jpeg,image/png;q=0.9" } });
+      } catch (err) {
+        throw new FetchRefused(controller.signal.aborted ? "the image took too long" : "the image could not be reached");
+      }
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const loc = res.headers.get("location");
+        if (!loc || hop === MAX_HOPS) throw new FetchRefused("image redirect refused", res.status);
+        url = checkUrl(new URL(loc, url).toString(), ownHost);
+        continue;
+      }
+      if (res.status >= 400) throw new FetchRefused(`the image answered ${res.status}`, res.status);
+      const type = (res.headers.get("content-type") || "").split(";")[0].trim();
+      if (!IMAGE_TYPES.test(type)) throw new FetchRefused(`not a photo (${type || "no type"})`, res.status);
+      if (Number(res.headers.get("content-length") || 0) > MAX_IMAGE_BYTES) throw new FetchRefused("image larger than 1.5 MB");
+      return { bytes: await readBytes(res, MAX_IMAGE_BYTES), type: type.toLowerCase() };
+    }
+    throw new FetchRefused("too many redirects");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** All JSON-LD blocks on a page, parsed; broken blocks are skipped. */
 export function jsonLdBlocks(html) {
   const out = [];
@@ -158,8 +200,23 @@ export function pageText(html, max = 30000) {
     .trim();
   if (!s) return null;
   if (s.length <= max) return s;
-  // Long blog posts: keep one window that starts just before the first ingredients heading, so cost stays bounded.
-  const at = s.search(/\bingredients\b/i);
+  // Long blog posts: keep one window around the ingredients list, so cost stays bounded. A page can say
+  // "ingredients" in a teaser or sidebar first, so pick the mention followed by the most amount-like lines.
+  const at = bestIngredientsAt(s);
   const start = at > 0 ? Math.max(0, at - 3000) : 0;
   return s.slice(start, start + max);
+}
+
+const AMOUNT_LINE = /^\s*(?:[-•▢]\s*)?(?:\d|[¼-¾⅓-⅞]|one |two |a pinch|pinch)/i;
+
+/** Index of the "ingredients" mention with the most lines that start with an amount in the 2,500 characters after it. */
+export function bestIngredientsAt(text) {
+  let best = -1;
+  let bestScore = -1;
+  for (const m of text.matchAll(/\bingredients\b/gi)) {
+    const lines = text.slice(m.index, m.index + 2500).split("\n");
+    const score = lines.filter((l) => AMOUNT_LINE.test(l)).length;
+    if (score > bestScore) { best = m.index; bestScore = score; }
+  }
+  return best;
 }

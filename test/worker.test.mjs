@@ -211,14 +211,20 @@ test("saved recipes: shared list, save, unsave, bad ids dropped", async () => {
   const call = (path, init = {}) => worker.fetch(new Request(`https://chopchop.example.dev${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...(init.headers || {}) } }), env);
   assert.equal((await (await call("/api/saved")).json()).saved.length, 0);
   await call("/api/saved/abc123", { method: "PUT" });
+  await new Promise((r) => setTimeout(r, 5));
   await call("/api/saved/demo-stew", { method: "PUT" });
   let list = (await (await call("/api/saved")).json()).saved;
   assert.deepEqual(list.map((x) => x.id), ["demo-stew", "abc123"]);
   await call("/api/saved/abc123", { method: "DELETE" });
   list = (await (await call("/api/saved")).json()).saved;
   assert.deepEqual(list.map((x) => x.id), ["demo-stew"]);
-  const put = await call("/api/saved", { method: "PUT", body: JSON.stringify({ saved: [{ id: "ok-1" }, { id: "<script>" }, { id: "ok-1" }] }) });
-  assert.deepEqual((await put.json()).saved.map((x) => x.id), ["ok-1"]);
+  const bad = await call("/api/saved/%3Cscript%3E", { method: "PUT" });
+  assert.notEqual(bad.status, 200);
+  // The old single-list key moves to one key per recipe on first read.
+  await env.CHOP.put("saved:list", JSON.stringify([{ id: "old-1", at: "2026-01-01T00:00:00Z" }]));
+  list = (await (await call("/api/saved")).json()).saved;
+  assert.deepEqual(list.map((x) => x.id).sort(), ["demo-stew", "old-1"]);
+  assert.equal(await env.CHOP.get("saved:list"), null);
   const nobody = await worker.fetch(new Request("https://chopchop.example.dev/api/saved"), env);
   assert.equal(nobody.status, 401);
 });
@@ -252,4 +258,140 @@ test("assetlinks: serves the release fingerprint, 404 when unset", async () => {
   const body = await r.json();
   assert.equal(body[0].target.package_name, "x.y");
   assert.match(body[0].target.sha256_cert_fingerprints[0], /^1A:09:34:/);
+});
+
+test("pageText: the window follows the real ingredients list, not a teaser that says ingredients", async () => {
+  const { pageText, bestIngredientsAt } = await import("../src/safe-fetch.js");
+  const teaser = "Five ingredients you need this winter.\n" + "Lorem ipsum dolor sit amet. ".repeat(2000);
+  const recipe = "\nIngredients\n1 1/4 cups flour\n1/3 cup cocoa\n1/2 tsp baking soda\n11 tbsp butter\n2/3 cup brown sugar\nMethod\nMix it.";
+  const text = teaser + recipe;
+  assert.ok(bestIngredientsAt(text) > teaser.length - 5);
+  assert.match(pageText(`<p>${text.replace(/\n/g, "<br>")}</p>`, 30000), /1\/3 cup cocoa/);
+});
+
+test("picture library: keys share one picture across wordings", async () => {
+  const { gearKey, miseKey, dishKey, recipeArtKeys } = await import("../public/js/core/artkeys.js");
+  assert.equal(miseKey("2 large yellow onions, diced"), miseKey("onion", "finely diced"));
+  assert.equal(miseKey("onion", "finely diced"), "mise/onion--diced");
+  assert.equal(miseKey("red onion", "thinly sliced"), "mise/red-onion--sliced");
+  assert.equal(miseKey("zest of 1 lemon"), "mise/lemon--zested");
+  assert.equal(miseKey("Gruyère cheese", "grated"), "mise/gruyere-cheese--grated");
+  assert.equal(miseKey("salt"), null);
+  assert.equal(miseKey("eggs", "room temperature"), "mise/egg--whole");
+  assert.equal(miseKey("butter", "room temperature"), "mise/butter--softened");
+  assert.equal(miseKey("baking powder"), "mise/baking-powder--whole");
+  assert.equal(gearKey("12-inch cast-iron skillet"), "gear/frying-pan");
+  assert.equal(gearKey("rimmed baking sheet pan"), "gear/sheet-tray");
+  assert.equal(gearKey("9x5-inch loaf pan"), "gear/loaf-tin");
+  assert.equal(dishKey("The Best Easy Beef Stew"), "dish/beef-stew");
+  const keys = recipeArtKeys({ title: "Stew", gear: ["large pot", "pot"], ingredients: [{ name: "onion", note: "diced" }, { name: "onions", note: "diced" }] });
+  assert.deepEqual(keys.map((k) => k.key), ["gear/pot", "mise/onion--diced", "dish/stew"]);
+});
+
+test("picture library: the sanitizer keeps shapes and drops everything else", async () => {
+  const { sanitizeSvg } = await import("../src/artlib.js");
+  const svg = sanitizeSvg('Here you go:\n<svg viewBox="0 0 9 9" onload="x()"><script>alert(1)</script><g transform="translate(4 4)"><rect x="1" y="2" width="3" height="4" fill="#FFD93D" onclick="y" style="a"/></g>'
+    + '<image href="https://evil.example/x.png"/><path d="M1 1 L5 5" fill="url(#g)" stroke="#111"/><foreignObject><div>hi</div></foreignObject><text>hi</text></svg> thanks');
+  assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"'));
+  for (const bad of ["script", "onload", "onclick", "style", "image", "href", "url(", "foreignObject", "<text", "hi", "evil"]) assert.ok(!svg.includes(bad), bad);
+  assert.ok(svg.includes('<rect x="1" y="2" width="3" height="4" fill="#FFD93D"/>'));
+  assert.ok(svg.includes('<path d="M1 1 L5 5" stroke="#111"/>'));
+  assert.equal(sanitizeSvg("no drawing here"), null);
+  assert.equal(sanitizeSvg("<svg><script>x</script></svg>"), null);
+});
+
+test("picture library: drawn once, metered, then served read only", async () => {
+  const { ensureArt, serveArt } = await import("../src/artlib.js");
+  const env = { CHOP: new MemKV() };
+  let calls = 0;
+  const client = { messages: { create: async () => { calls++; return { model: "claude-haiku-5-5", usage: { input_tokens: 900, output_tokens: 700 }, stop_reason: "end_turn",
+    content: [{ type: "text", text: '<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="30" fill="#FFD93D" stroke="#111" stroke-width="4"/></svg>' }] }; } } };
+  const logs = [];
+  const deps = { client, fitsCap: async () => true, logCost: async (meta, key) => { logs.push(meta); return key || `k${logs.length}`; } };
+  const items = [{ key: "mise/onion--diced", label: "onion, diced" }, { key: "gear/pot", label: "pot" }, { key: "../bad", label: "x" }];
+  const first = await ensureArt(env, items, deps);
+  assert.deepEqual(first.made.sort(), ["gear/pot", "mise/onion--diced"]);
+  assert.equal(calls, 2);
+  assert.ok(logs.some((l) => l.ok && l.usd > 0), "the real cost is logged");
+  const again = await ensureArt(env, items, deps);
+  assert.equal(calls, 2, "never drawn twice");
+  assert.equal(again.made.length, 0);
+  const capped = await ensureArt({ CHOP: new MemKV() }, items, { ...deps, fitsCap: async () => false });
+  assert.equal(capped.made.length, 0);
+  const res = await serveArt(env, "/art/mise/onion--diced.svg");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /image\/svg\+xml/);
+  assert.match(res.headers.get("content-security-policy"), /default-src 'none'/);
+  assert.equal((await serveArt(env, "/art/mise/nothing--whole.svg")).status, 404);
+  assert.equal((await serveArt(env, "/art/../secret")).status, 404);
+  const post = await worker.fetch(new Request("https://chopchop.example.dev/art/mise/onion--diced.svg", { method: "POST" }), env);
+  assert.equal(post.status, 405);
+});
+
+test("recipe photo: JSON-LD image is read, https only", async () => {
+  const { imageOf } = await import("../public/js/core/recipe.js");
+  assert.equal(imageOf(["https://a.example/1x1.jpg", "https://a.example/4x3.jpg"]), "https://a.example/4x3.jpg");
+  assert.equal(imageOf({ "@type": "ImageObject", url: "https://a.example/p.jpg" }), "https://a.example/p.jpg");
+  assert.equal(imageOf("http://a.example/p.jpg"), "");
+  assert.equal(imageOf("javascript:alert(1)"), "");
+  assert.equal(imageOf("/p.jpg", "https://a.example/r"), "https://a.example/p.jpg");
+});
+
+test("cook's fixes: an edit changes the stored recipe and clears its check", async () => {
+  const { applyEdit, openChecks, validateRecipe } = await import("../public/js/core/recipe.js");
+  const base = {
+    id: "r1", title: "T",
+    ingredients: [
+      { id: "onion", name: "onion", qty: 1, unit: "", note: "", source_text: "1 onion", category: "veg" },
+      { id: "oil", name: "olive oil", qty: 2, unit: "tbsp", note: "", source_text: "2 tbsp olive oil", category: "fat" },
+    ],
+    steps: [
+      { action: "chop", text: "Chop the {onion}.", ingredients: [{ ref: "onion", qty: 2, unit: "", certain: false }], vessel: "board", dish_after: { vessel: "board", contents: ["onion"] }, timer_sec: null, cue: null, tips: [] },
+      { action: "saute", text: "Cook the onion.", ingredients: [], vessel: "pan", dish_after: { vessel: "pan", contents: ["onion"] }, timer_sec: null, cue: null, tips: [] },
+    ],
+  };
+  assert.equal(openChecks(base), 2, "a guessed amount and an unused ingredient");
+  let r = applyEdit(base, { op: "amount", ref: "onion", step: 1, qty: 1, unit: "" });
+  assert.equal(r.steps[0].ingredients[0].qty, 1);
+  assert.equal(r.steps[0].ingredients[0].certain, true);
+  assert.equal(openChecks(r), 1);
+  r = applyEdit(r, { op: "place", ref: "oil", step: 2, qty: 2, unit: "tbsp" });
+  assert.match(r.steps[1].text, /\{oil\}/);
+  assert.ok(r.steps[1].dish_after.contents.includes("oil"));
+  assert.equal(openChecks(r), 0);
+  assert.deepEqual(validateRecipe(r).missing, []);
+  r = applyEdit(r, { op: "text", step: 2, text: "Warm the {oil}, then cook the {onion} <b>gently</b>." });
+  assert.equal(r.steps[1].text, "Warm the {oil}, then cook the {onion} bgently/b.");
+  assert.throws(() => applyEdit(r, { op: "text", step: 2, text: "Add {nope}." }), /No ingredient called/);
+  assert.throws(() => applyEdit(r, { op: "amount", ref: "onion", step: 9, qty: 1 }), /No such step/);
+  assert.throws(() => applyEdit(r, { op: "amount", ref: "onion", step: 1, qty: "lots" }), /number/);
+  assert.throws(() => applyEdit(r, { op: "amount", ref: "onion", step: 1, qty: 1, unit: "bucket" }), /Unknown unit/);
+  assert.equal(r.edits.length, 3);
+  assert.equal(base.steps[0].ingredients[0].qty, 2, "the original object is untouched");
+});
+
+test("cook's fixes: one step's amount never changes the line, and the unit stays", async () => {
+  const { applyEdit } = await import("../public/js/core/recipe.js");
+  const r = {
+    id: "r2", title: "T",
+    ingredients: [{ id: "butter", name: "butter", qty: 100, unit: "g", note: "divided", source_text: "100 g butter, divided", category: "fat" }],
+    steps: [
+      { action: "melt", text: "Melt {butter}.", ingredients: [{ ref: "butter", qty: 50, unit: "g", certain: false }], vessel: "pan", dish_after: { vessel: "pan", contents: ["butter"] }, timer_sec: null, cue: null, tips: [] },
+      { action: "add", text: "Add the rest of the {butter}.", ingredients: [{ ref: "butter", qty: null, unit: "", certain: true }], vessel: "pan", dish_after: { vessel: "pan", contents: ["butter"] }, timer_sec: null, cue: null, tips: [] },
+    ],
+  };
+  const a = applyEdit(r, { op: "amount", ref: "butter", step: 1, qty: 50 });
+  assert.equal(a.ingredients[0].qty, 100, "the line keeps its total");
+  assert.equal(a.steps[0].ingredients[0].unit, "g", "no unit sent keeps the unit");
+});
+
+test("a forced re-import keeps the cook's fixes", async () => {
+  const env = { CHOP: new MemKV(), OWN_HOST: "chopchop.example.dev" };
+  const url = "https://cook.example.com/stew";
+  const { normalizeUrl } = await import("../src/safe-fetch.js");
+  const id = (await sha256hex(normalizeUrl(url))).slice(0, 16);
+  await env.CHOP.put(`recipe:${id}`, JSON.stringify({ id, title: "Mine", edits: [{ op: "text" }] }));
+  const r = await importRecipe(env, { url, force: true }, { fetchPage: async () => { throw new Error("should not fetch"); } });
+  assert.equal(r.recipe.title, "Mine");
+  assert.equal(r.kept_edits, true);
 });
