@@ -210,6 +210,7 @@ export function pageText(html, max = 30000) {
 
 const AMOUNT_LINE = /^\s*(?:[-•▢]\s*)?(?:\d|[¼-¾⅓-⅞]|one |two |a pinch|pinch)/i;
 const STEP_LINE = /^\s*(?:step\s*)?\d+\s*[.):]\s+[A-Za-z]/i; // "1. Whisk the eggs" is a method step, not an amount
+const isAmount = (l) => AMOUNT_LINE.test(l) && !STEP_LINE.test(l);
 
 /**
  * Where the recipe's ingredient list starts: the earliest block of amount lines at least half as dense as the densest
@@ -217,16 +218,27 @@ const STEP_LINE = /^\s*(?:step\s*)?\d+\s*[.):]\s+[A-Za-z]/i; // "1. Whisk the eg
  * Earliest wins because a recipe comes before its comments, and readers often post their own amount lists there.
  */
 export function bestIngredientsAt(text) {
-  const isAmount = (l) => AMOUNT_LINE.test(l) && !STEP_LINE.test(l);
-  const score = (at) => text.slice(at, at + 2500).split("\n").filter(isAmount).length;
-  const starts = [...text.matchAll(/\bingredients\b/gi)].map((m) => m.index);
+  // One pass: each line's start offset and a running count of amount lines, so scoring a candidate is two binary
+  // searches rather than a fresh scan (a hostile page full of amount lines stays linear).
+  const lineAt = [];
+  const counts = [0];
   let at = 0;
   for (const line of text.split("\n")) {
-    if (isAmount(line)) starts.push(at);
+    lineAt.push(at);
+    counts.push(counts[counts.length - 1] + (isAmount(line) ? 1 : 0));
     at += line.length + 1;
   }
+  const firstLineFrom = (pos) => { let lo = 0, hi = lineAt.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (lineAt[mid] < pos) lo = mid + 1; else hi = mid; } return lo; };
+  // Amount lines starting in [pos, pos + 2500), plus the line pos sits inside when it is one ("Ingredients 2 cups...").
+  const score = (pos) => {
+    const a = firstLineFrom(pos);
+    const inside = a > 0 && lineAt[a - 1] < pos && isAmount(text.slice(pos, lineAt[a] ?? text.length)) ? 1 : 0;
+    return counts[firstLineFrom(pos + 2500)] - counts[a] + inside;
+  };
+  const starts = [...text.matchAll(/\bingredients\b/gi)].map((m) => m.index);
+  for (let i = 0; i < lineAt.length; i++) if (counts[i + 1] > counts[i]) starts.push(lineAt[i]);
   const scored = [...new Set(starts)].sort((a, b) => a - b).map((i) => [i, score(i)]);
-  const top = Math.max(0, ...scored.map(([, s]) => s));
+  const top = scored.reduce((m, [, s]) => (s > m ? s : m), 0);
   if (top < 3) return text.search(/\bingredients\b/i); // a list written "Flour, 2 cups": the heading is the best guess
   const enough = Math.max(Math.min(4, top), Math.ceil(top * 0.5));
   return scored.find(([, s]) => s >= enough)[0];
