@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Chop Chop</string>
+    <!-- The server this build talks to. Builders of their own copy change both lines (see README). -->
+    <string name="app_host" translatable="false">chopchop.spirited-koala.workers.dev</string>
+    <string name="app_url" translatable="false">https://chopchop.spirited-koala.workers.dev/</string>
+</resources>

@@ -1,0 +1,27 @@
+# Chop Chop Worker. Fill in the KV id and your workers.dev host, then `npx wrangler deploy` (see README).
+name = "chopchop"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/.well-known/*"]
+not_found_handling = "single-page-application"
+
+[vars]
+OWN_HOST = "chopchop.YOUR-SUBDOMAIN.workers.dev"
+MONTHLY_CAP_USD = "20"
+# The Android release key's certificate SHA-256 (apksigner verify --print-certs), for App Links. Public by design.
+ANDROID_CERT_SHA256 = "1a0934adb147986363cf8a9c9c797e6744595b5c3fbe51a932f84f4a72bcc661"
+ANDROID_PACKAGE = "io.github.abhiroopb.chopchop"
+
+[[kv_namespaces]]
+binding = "CHOP"
+id = "YOUR_KV_NAMESPACE_ID"
+
+[observability]
+enabled = false

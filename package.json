@@ -1,0 +1,11 @@
+{
+  "name": "chopchop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.18.0"
+  }
+}

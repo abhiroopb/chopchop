@@ -1,0 +1,451 @@
+// Chop Chop recipe core: the step format, JSON-LD normalising, the stub rewrite and the amount validator.
+import {
+  ACTIONS, UNITS, VESSELS, detectAction, detectCue, detectVessel, keyWords, parseIngredientLine, parseTimerSec,
+  slug, splitSentences,
+} from "./parse.js";
+
+// A cook-mode timer is for active cooking. A wait longer than this (an overnight soak or rise) stays a cue, not a timer.
+export const MAX_TIMER_SEC = 6 * 3600;
+
+export const CATEGORIES = ["veg", "aromatic", "herb", "liquid", "dairy", "fat", "grain", "protein", "sweet", "flour", "spice", "egg", "sauce", "other"];
+
+const CATEGORY_WORDS = [
+  ["aromatic", ["onion", "garlic", "shallot", "ginger", "scallion", "leek", "chili", "chilli", "jalapeno", "celery"]],
+  ["egg", ["egg", "yolk", "white"]],
+  ["flour", ["flour", "cornstarch", "cornflour", "semolina", "cocoa", "baking powder", "baking soda", "bicarbonate", "yeast", "oats", "breadcrumb"]],
+  ["sweet", ["sugar", "honey", "syrup", "chocolate", "banana", "vanilla", "jam", "molasses", "date", "raisin"]],
+  ["fat", ["butter", "oil", "ghee", "lard", "shortening"]],
+  ["dairy", ["milk", "cream", "cheese", "yogurt", "yoghurt", "parmesan", "mozzarella", "feta", "ricotta", "creme", "buttermilk"]],
+  ["liquid", ["water", "stock", "broth", "wine", "juice", "vinegar", "beer", "coconut milk"]],
+  ["sauce", ["sauce", "paste", "ketchup", "mustard", "mayonnaise", "pesto", "tomato puree", "passata"]],
+  ["herb", ["basil", "parsley", "cilantro", "coriander leaves", "mint", "thyme", "rosemary", "dill", "oregano", "sage", "spinach", "kale", "lettuce", "rocket", "arugula", "bay"]],
+  ["spice", ["salt", "pepper", "cumin", "paprika", "turmeric", "cinnamon", "nutmeg", "garam masala", "chili powder", "flakes", "coriander", "cardamom", "clove", "spice", "seasoning"]],
+  ["grain", ["pasta", "spaghetti", "rice", "noodle", "penne", "quinoa", "couscous", "bread", "tortilla", "lentil", "bean", "chickpea"]],
+  ["protein", ["chicken", "beef", "pork", "lamb", "sausage", "bacon", "fish", "salmon", "shrimp", "prawn", "tofu", "turkey", "mince", "steak", "thigh", "breast"]],
+  ["veg", ["tomato", "carrot", "potato", "pepper", "zucchini", "courgette", "mushroom", "pea", "corn", "broccoli", "cauliflower", "cabbage", "eggplant", "aubergine", "squash", "pumpkin", "cucumber", "lemon", "lime", "apple", "berry", "berries"]],
+];
+
+/** Sprite category for an ingredient name (picks the dish-strip picture). */
+export function categorize(name) {
+  const s = String(name || "").toLowerCase();
+  for (const [cat, words] of CATEGORY_WORDS) if (words.some((w) => s.includes(w))) return cat;
+  return "other";
+}
+
+// ---------- JSON-LD ----------
+
+function asArray(v) {
+  return v === undefined || v === null ? [] : Array.isArray(v) ? v : [v];
+}
+
+function hasRecipeType(node) {
+  return asArray(node && node["@type"]).some((t) => String(t).toLowerCase() === "recipe");
+}
+
+/** Find the schema.org Recipe node in parsed JSON-LD blocks (handles @graph and arrays). */
+export function findRecipeNode(blocks) {
+  const queue = [...asArray(blocks)];
+  while (queue.length) {
+    const node = queue.shift();
+    if (!node || typeof node !== "object") continue;
+    if (hasRecipeType(node)) return node;
+    if (Array.isArray(node)) queue.push(...node);
+    if (node["@graph"]) queue.push(...asArray(node["@graph"]));
+    if (node.mainEntity) queue.push(...asArray(node.mainEntity));
+  }
+  return null;
+}
+
+export function decodeEntities(s) {
+  return String(s || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#039;|&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function instructionTexts(raw) {
+  const out = [];
+  for (const item of asArray(raw)) {
+    if (typeof item === "string") out.push(...splitSentences(decodeEntities(item)).length ? [decodeEntities(item)] : []);
+    else if (item && typeof item === "object") {
+      const type = asArray(item["@type"]).map(String);
+      if (type.includes("HowToSection")) out.push(...instructionTexts(item.itemListElement));
+      else if (item.text) out.push(decodeEntities(item.text));
+      else if (item.name) out.push(decodeEntities(item.name));
+    }
+  }
+  return out.filter(Boolean);
+}
+
+function authorName(node) {
+  const a = asArray(node.author)[0];
+  if (!a) return "";
+  return decodeEntities(typeof a === "string" ? a : a.name || "");
+}
+
+function servingsOf(node) {
+  for (const y of asArray(node.recipeYield)) {
+    const m = String(y).match(/\d+/);
+    if (m) return { servings: Number(m[0]), yield_text: decodeEntities(String(y)) };
+  }
+  return { servings: null, yield_text: "" };
+}
+
+const noTags = (t) => String(t ?? "").replace(/[<>]/g, "");
+
+/** The source recipe from a JSON-LD Recipe node: plain facts, nothing rewritten. */
+export function sourceFromJsonLd(node, url) {
+  const { servings, yield_text } = servingsOf(node);
+  let host = "";
+  try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* not a URL */ }
+  return {
+    title: noTags(decodeEntities(node.name || "Untitled recipe")),
+    author: noTags(authorName(node)),
+    site: host,
+    url: url || "",
+    servings,
+    yield_text,
+    total_time: typeof node.totalTime === "string" ? node.totalTime : "",
+    ingredient_lines: asArray(node.recipeIngredient || node.ingredients).map(decodeEntities).map(noTags).filter(Boolean),
+    instructions: instructionTexts(node.recipeInstructions).map(noTags),
+  };
+}
+
+// ---------- the step format ----------
+
+export const STEP_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["action", "text", "ingredients", "vessel", "dish_after", "timer_sec", "cue", "tips"],
+  properties: {
+    action: { type: "string", enum: ACTIONS },
+    text: { type: "string" },
+    ingredients: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ref", "qty", "unit", "certain"],
+        properties: {
+          ref: { type: "string" },
+          qty: { anyOf: [{ type: "number" }, { type: "null" }] },
+          unit: { type: "string", enum: ["", ...UNITS] },
+          certain: { type: "boolean" },
+        },
+      },
+    },
+    vessel: { type: "string", enum: VESSELS },
+    dish_after: {
+      type: "object",
+      additionalProperties: false,
+      required: ["vessel", "contents"],
+      properties: { vessel: { type: "string", enum: VESSELS }, contents: { type: "array", items: { type: "string" } } },
+    },
+    timer_sec: { anyOf: [{ type: "integer" }, { type: "null" }] },
+    cue: { anyOf: [{ type: "string" }, { type: "null" }] },
+    tips: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["text", "source"],
+        properties: { text: { type: "string" }, source: { type: "string", enum: ["recipe", "ai"] } },
+      },
+    },
+  },
+};
+
+export const RECIPE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["servings", "gear", "pan", "ingredients", "steps"],
+  properties: {
+    servings: { anyOf: [{ type: "integer" }, { type: "null" }] },
+    gear: { type: "array", items: { type: "string" } },
+    pan: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["shape", "dims", "unit"],
+          properties: {
+            shape: { type: "string", enum: ["round", "square", "rect"] },
+            dims: { type: "array", items: { type: "number" } },
+            unit: { type: "string", enum: ["cm", "in"] },
+          },
+        },
+      ],
+    },
+    ingredients: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "qty", "unit", "note", "source_text", "category"],
+        properties: {
+          id: { type: "string" },
+          name: { type: "string" },
+          qty: { anyOf: [{ type: "number" }, { type: "null" }] },
+          unit: { type: "string", enum: ["", ...UNITS] },
+          note: { type: "string" },
+          source_text: { type: "string" },
+          category: { type: "string", enum: CATEGORIES },
+        },
+      },
+    },
+    steps: { type: "array", items: STEP_SCHEMA },
+  },
+};
+
+// ---------- ingredients ----------
+
+export function ingredientsFromLines(lines) {
+  const used = new Set();
+  return lines.map((line) => {
+    const p = parseIngredientLine(line);
+    let id = slug(keyWords(p.name)[0] || p.name);
+    let n = 2;
+    const base = id;
+    while (used.has(id)) id = `${base}-${n++}`;
+    used.add(id);
+    return {
+      id, name: p.name || line, qty: p.qty, unit: p.unit || "", note: p.note, source_text: p.source_text,
+      category: categorize(p.name),
+    };
+  });
+}
+
+/** Pan from the recipe text ("9x13-inch pan", "23cm round tin", "8-inch square"). */
+export function detectPan(texts) {
+  const s = texts.join(" ").toLowerCase();
+  let m = s.match(/(\d+(?:\.\d+)?)\s?(?:x|×|by)\s?(\d+(?:\.\d+)?)\s?(-?\s?inch|in\b|"|cm)/);
+  if (m) {
+    const unit = m[3].includes("cm") ? "cm" : "in";
+    return { shape: "rect", dims: [Number(m[1]), Number(m[2])], unit };
+  }
+  m = s.match(/(\d+(?:\.\d+)?)\s?(-?\s?inch|in\b|"|cm)[\s-]{0,3}(round|square|springform|cake|loaf|bundt)/);
+  if (m) {
+    const unit = m[2].includes("cm") ? "cm" : "in";
+    return { shape: m[3] === "square" ? "square" : "round", dims: [Number(m[1])], unit };
+  }
+  return null;
+}
+
+// ---------- the stub rewrite (no AI) ----------
+
+const PARTIAL = [
+  [/\bhalf (?:of )?(?:the )?$/i, 0.5],
+  [/\b(?:a|one) third (?:of )?(?:the )?$/i, 1 / 3],
+  [/\b(?:a|one) quarter (?:of )?(?:the )?$/i, 0.25],
+];
+
+function phraseRe(words, strict = false) {
+  const noun = words[0].replace(/[^a-z'-]/g, "");
+  const adjs = words.slice(1).map((w) => w.replace(/[^a-z'-]/g, "")).filter(Boolean);
+  const prefix = adjs.length ? `(?:(?:${adjs.join("|")})\\s+){${strict ? 1 : 0},3}` : "";
+  return new RegExp(`\\b${prefix}${noun}(?:e?s)?\\b`, "i");
+}
+
+/** Where an ingredient is named: the full name first ("sesame oil"), then the bare noun ("the oil"). */
+function mentionIndex(text, words, pass = "any") {
+  if (!words.length || !words[0]) return null;
+  const tries = words.length < 2 ? [false] : pass === "strict" ? [true] : pass === "loose" ? [false] : [true, false];
+  for (const strict of tries) {
+    const re = phraseRe(words, strict);
+    const m = re.exec(text);
+    if (m) return { index: m.index, re };
+  }
+  return null;
+}
+
+/**
+ * Turn a source recipe into the step format with plain code: one sentence per step, ingredients matched by name,
+ * vessels and dish contents tracked from the words. Every guessed amount is marked certain=false.
+ */
+export function stubRewrite(source) {
+  const ingredients = ingredientsFromLines(source.ingredient_lines);
+  // Most specific names first, so "sesame oil" is placed before "oil".
+  const keys = ingredients.map((ing) => ({ ing, words: keyWords(ing.name) })).sort((a, b) => b.words.length - a.words.length || b.ing.name.length - a.ing.name.length);
+  const remaining = new Map(ingredients.map((i) => [i.id, i.qty]));
+  const mentions = new Map(ingredients.map((i) => [i.id, 0]));
+  // Count mentions first, so an ingredient named in several steps is marked as split.
+  const sentences = [];
+  for (const block of source.instructions) {
+    for (const s of splitSentences(block)) {
+      if (sentences.length && s.length < 28 && detectAction(s) === "do") sentences[sentences.length - 1] += ` ${s}`;
+      else sentences.push(s);
+    }
+  }
+  for (const s of sentences) {
+    const low = s.toLowerCase();
+    for (const { ing, words } of keys) if (words.length && mentionIndex(low, words)) mentions.set(ing.id, mentions.get(ing.id) + 1);
+  }
+  const contents = new Map();
+  let current = null;
+  const steps = sentences.map((sentence) => {
+    const action = detectAction(sentence);
+    const named = detectVessel(sentence);
+    let text = sentence;
+    const stepIngs = [];
+    // Two passes: every full name first ("brown butter", "butter"), then bare nouns ("the oil") for the rest.
+    const placed = new Set();
+    for (const pass of ["strict", "loose"]) for (const { ing, words } of keys) {
+      if (!words.length || placed.has(ing.id)) continue;
+      if (pass === "loose" && words.length < 2) continue;
+      // Blank out placeholders already placed, so a later, shorter name cannot match inside one.
+      const hit = mentionIndex(text.toLowerCase().replace(/\{[a-z0-9-]+\}/g, (m) => "#".repeat(m.length)), words, pass);
+      if (!hit) continue;
+      placed.add(ing.id);
+      const before = text.slice(0, hit.index);
+      let share = null;
+      for (const [re, f] of PARTIAL) if (re.test(before)) share = f;
+      const left = remaining.get(ing.id);
+      let qty = null;
+      let certain = true;
+      if (left !== null && left !== undefined && left > 0) {
+        if (share !== null) { qty = (ing.qty || 0) * share; certain = false; }
+        else { qty = left; certain = mentions.get(ing.id) <= 1; }
+        remaining.set(ing.id, Math.max(0, left - qty));
+      } else {
+        // No amount left (or none given): a later mention ("add the onion") places it with no new amount.
+        certain = true;
+      }
+      text = text.slice(0, hit.index) + text.slice(hit.index).replace(hit.re, `{${ing.id}}`);
+      stepIngs.push({ ref: ing.id, qty, unit: ing.unit, certain });
+    }
+    // Vessel bookkeeping for the dish strip.
+    let vessel = named || (action === "chop" || action === "dice" || action === "mince" || action === "slice" ? "board" : current || "bowl");
+    if (vessel !== "board") {
+      if (current && current !== vessel && /\b(transfer|pour|tip|return|add|toss)\b/i.test(sentence) && (contents.get(current) || []).length && /\b(into|to|over)\b/i.test(sentence)) {
+        const moved = contents.get(current) || [];
+        contents.set(vessel, [...(contents.get(vessel) || []), ...moved]);
+        contents.set(current, []);
+      }
+      current = vessel;
+      const list = contents.get(vessel) || [];
+      for (const si of stepIngs) if (!list.includes(si.ref)) list.push(si.ref);
+      contents.set(vessel, list);
+    }
+    const dishVessel = current || "board";
+    const dishContents = current ? [...(contents.get(current) || [])] : stepIngs.map((x) => x.ref);
+    return {
+      action,
+      text,
+      ingredients: stepIngs,
+      vessel,
+      dish_after: { vessel: dishVessel, contents: dishContents },
+      timer_sec: parseTimerSec(sentence),
+      cue: detectCue(sentence),
+      tips: [],
+    };
+  });
+  const pan = detectPan([...source.instructions, ...source.ingredient_lines, source.title]);
+  return {
+    servings: source.servings,
+    gear: [...new Set(steps.map((s) => s.vessel).filter((v) => v !== "board"))].map((v) => ({ pan: "Frying pan", pot: "Pot", bowl: "Mixing bowl", tin: "Baking tin" })[v]),
+    pan,
+    ingredients,
+    steps,
+  };
+}
+
+// ---------- validation ----------
+
+/**
+ * Check that every source amount lands in a step exactly once.
+ * missing: ingredients that no step uses. unplaced: ingredients with an amount that no step gives a number for,
+ * so cook mode would never show it. doubled: used more than 105% of the amount.
+ * guessed: step amounts (numbers) the rewrite marked uncertain. A later mention with no amount is not a guess.
+ */
+export function validateRecipe(recipe) {
+  const ids = new Set(recipe.ingredients.map((i) => i.id));
+  const used = new Map();
+  const unknownRefs = [];
+  const guessed = [];
+  recipe.steps.forEach((step, n) => {
+    for (const si of step.ingredients || []) {
+      if (!ids.has(si.ref)) { unknownRefs.push(si.ref); continue; }
+      const entry = used.get(si.ref) || { qty: 0, count: 0, numbers: 0 };
+      entry.count += 1;
+      if (typeof si.qty === "number") { entry.qty += si.qty; entry.numbers += 1; }
+      used.set(si.ref, entry);
+      if (!si.certain && typeof si.qty === "number") guessed.push({ step: n + 1, ref: si.ref });
+    }
+  });
+  const missing = [];
+  const unplaced = [];
+  const doubled = [];
+  for (const ing of recipe.ingredients) {
+    const u = used.get(ing.id);
+    if (!u) { missing.push(ing.id); continue; }
+    if (typeof ing.qty === "number" && ing.qty > 0 && !u.numbers) unplaced.push(ing.id);
+    if (typeof ing.qty === "number" && ing.qty > 0 && u.qty > ing.qty * 1.05 + 1e-9) doubled.push(ing.id);
+  }
+  // changed: the amount or unit differs from what the ingredient's own source line says (a silent conversion,
+  // a dropped range end, a wrong number). Only when the line parses to a known unit, to keep false alarms rare.
+  const changed = [];
+  for (const ing of recipe.ingredients) {
+    if (typeof ing.qty !== "number" || !ing.source_text) continue;
+    const p = parseIngredientLine(ing.source_text);
+    if (typeof p.qty !== "number" || !p.unit || !ing.unit) continue;
+    const differs = p.unit !== ing.unit || Math.abs(p.qty - ing.qty) > Math.max(0.02 * p.qty, 1e-6);
+    if (!differs) continue;
+    const n = recipe.steps.findIndex((st) => (st.ingredients || []).some((x) => x.ref === ing.id && typeof x.qty === "number"));
+    if (n >= 0) changed.push({ step: n + 1, ref: ing.id, source: `${p.qty} ${p.unit}` });
+  }
+  const placeholders = [];
+  recipe.steps.forEach((step) => {
+    for (const m of String(step.text || "").matchAll(/\{([a-z0-9-]+)\}/g)) if (!ids.has(m[1])) placeholders.push(m[1]);
+  });
+  const stray = recipe.steps.filter((step) => /[{}]/.test(String(step.text || "").replace(/\{[a-z0-9-]+\}/g, ""))).length;
+  if (stray) placeholders.push(`stray braces in ${stray} step${stray > 1 ? "s" : ""}`);
+  const empty = !recipe.steps.length || !recipe.ingredients.length;
+  const ok = !empty && !missing.length && !unplaced.length && !doubled.length && !unknownRefs.length && !placeholders.length;
+  return { ok, empty, missing, unplaced, doubled, guessed, changed, unknown_refs: unknownRefs, bad_placeholders: placeholders };
+}
+
+/** "Cook 113 g of {butter}" -> "Cook {butter}": the chip already shows the amount, so a written one doubles it. */
+export function dropAmountBeforePlaceholder(text) {
+  return String(text).replace(/\b\d+(?:[.,/]\d+)?(?:\s?[¼-¾⅓-⅞])?\s?(?:g|kg|ml|l|oz|lb|cups?|tbsp|tsp|tablespoons?|teaspoons?|grams?)\.?\s+(?:of\s+)?(?=\{)/gi, "");
+}
+
+/** Make a model or stub result safe to render: plain text only, known refs, clamped numbers. */
+export function sanitizeRecipe(raw) {
+  const clean = (s, max = 600) => String(s ?? "").replace(/[<>]/g, "").replace(/https?:\/\/\S+/gi, "").slice(0, max);
+  const ingredients = (raw.ingredients || []).slice(0, 80).map((i) => ({
+    id: slug(i.id), name: clean(i.name, 120), qty: Number.isFinite(i.qty) && i.qty >= 0 && i.qty < 100000 ? i.qty : null,
+    unit: UNITS.includes(i.unit) ? i.unit : "", note: clean(i.note, 160), source_text: clean(i.source_text, 200),
+    category: CATEGORIES.includes(i.category) ? i.category : categorize(i.name),
+  }));
+  const steps = (raw.steps || []).slice(0, 80).map((s) => ({
+    action: ACTIONS.includes(s.action) ? s.action : "do",
+    text: dropAmountBeforePlaceholder(clean(s.text).replace(/\{([^{}]{1,64})\}/g, (_, id) => `{${slug(id)}}`)),
+    ingredients: (s.ingredients || []).slice(0, 30).map((x) => ({
+      ref: slug(x.ref), qty: Number.isFinite(x.qty) && x.qty >= 0 ? x.qty : null,
+      unit: UNITS.includes(x.unit) ? x.unit : "", certain: x.certain !== false,
+    })),
+    vessel: VESSELS.includes(s.vessel) ? s.vessel : "bowl",
+    dish_after: {
+      vessel: VESSELS.includes(s.dish_after?.vessel) ? s.dish_after.vessel : "bowl",
+      contents: (s.dish_after?.contents || []).slice(0, 30).map(slug),
+    },
+    timer_sec: Number.isInteger(s.timer_sec) && s.timer_sec > 0 && s.timer_sec <= MAX_TIMER_SEC ? s.timer_sec : null,
+    cue: s.cue ? clean(s.cue, 200) : null,
+    tips: (s.tips || []).slice(0, 4).map((t) => ({ text: clean(t.text, 240), source: t.source === "recipe" ? "recipe" : "ai" })),
+  }));
+  const pan = raw.pan && ["round", "square", "rect"].includes(raw.pan.shape) && Array.isArray(raw.pan.dims)
+    ? { shape: raw.pan.shape, dims: raw.pan.dims.slice(0, 2).map(Number).filter((d) => d > 0 && d < 200), unit: raw.pan.unit === "in" ? "in" : "cm" }
+    : null;
+  return {
+    servings: Number.isInteger(raw.servings) && raw.servings > 0 && raw.servings < 200 ? raw.servings : null,
+    gear: (raw.gear || []).slice(0, 12).map((g) => clean(g, 60)).filter(Boolean),
+    pan: pan && pan.dims.length ? pan : null,
+    ingredients,
+    steps,
+  };
+}
