@@ -5,6 +5,7 @@ import { loopSvg, dishSvg, vesselName, measureArt, looksFor, swatchSvg } from ".
 import { dishKey, gearKey, miseKey } from "./core/artkeys.js";
 import { DEMOS } from "./demo.js";
 import { applyEdit, dropAmountBeforePlaceholder, validateRecipe } from "./core/recipe.js";
+import { staleRecipes, isStale, statusForError } from "./core/sync.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const app = $("#app");
@@ -157,7 +158,7 @@ async function syncSaved() {
   await flushSaved();
   try {
     const before = JSON.stringify(savedList());
-    const r = await api("/api/saved");
+    const r = await api("/api/saved", quiet());
     // The server's list can lag a fresh change by up to a minute: recent and unsent taps win over it.
     const ops = savedOps().filter((o) => !o.sent || o.sent > Date.now() - 120000);
     store.set("savedOps", ops);
@@ -406,19 +407,57 @@ function renderWakeButton() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && location.hash.startsWith("#/cook/") && settings().wake) wake(true);
   if (document.visibilityState === "visible") tickTimers();
+  // Back in front on the library: refresh quietly (each is skipped if it ran in the last minute).
+  const tab = location.hash === "#/saved" ? "saved" : /^#?\/?$/.test(location.hash) ? "all" : null;
+  if (document.visibilityState === "visible" && tab && paired()) { refreshStatus(); syncLibrary(); }
 });
 
 function logo() {
   return `<div class="logo"><img class="logo-mark" src="/icons/logo.svg" alt="" width="44" height="44">Chop <span>Chop</span></div>`;
 }
 
-async function renderLibrary(message = "", tab = "all") {
+// The status line under the link box remembers its last answer, so a re-render (a heart tap, a sync, coming back
+// from a recipe) shows it at once instead of flashing "Checking…". "Checking…" appears only if the first answer
+// takes longer than a second, and the server is asked again at most once a minute.
+let statusText = "";
+let statusNote = ""; // a one-off line (a shared link waiting) that the status answer must not overwrite
+let statusAt = 0;
+let statusAsking = null;
+const CHECKING_DELAY_MS = 1000;
+// Background calls give up after 15 s, so one hung request can never block later refreshes.
+const quiet = () => ({ signal: AbortSignal.timeout(15000) });
+
+/** A new pairing or an unpair starts the status line and the library sync from scratch. */
+function resetFreshness() {
+  statusText = ""; statusNote = ""; statusAt = 0; syncedAt = 0;
+}
+
+function showStatus(text) {
+  const line = $("#status-line");
+  if (line && line.textContent !== text) line.textContent = text;
+}
+
+function refreshStatus() {
+  if (statusAsking || !isStale(statusAt)) return;
+  const slow = statusText ? null : setTimeout(() => { if (!statusText && !statusNote) showStatus("Checking…"); }, CHECKING_DELAY_MS);
+  statusAsking = api("/api/me", quiet()).then((me) => {
+    statusText = `${me.device} · ${me.ai === "claude" ? "AI rewrite on" : "built-in rewrite (no AI key yet)"} · $${Number(me.month_spend_usd).toFixed(2)} of $${me.cap_usd} this month`;
+  }).catch((e) => { statusText = statusForError(e); }).finally(() => {
+    clearTimeout(slow);
+    statusAt = Date.now();
+    statusAsking = null;
+    showStatus(statusNote || statusText);
+  });
+}
+
+async function renderLibrary(message = "", tab = "all", { sync = true } = {}) {
   wake(false);
   const all = Object.values(cachedRecipes()).filter((r) => !r.demo).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   const saved = savedList();
   const byId = Object.fromEntries([...all, ...DEMOS].map((r) => [r.id, r]));
   const savedRecipes = saved.map((x) => byId[x.id]).filter(Boolean);
   const pending = store.get("pendingLink", "");
+  const typed = $("#link")?.value || pending; // a redraw keeps what is in the box
   const onSaved = tab === "saved";
   app.innerHTML = `
     <section class="screen library${onSaved ? " saved-tab" : ""}">
@@ -430,10 +469,10 @@ async function renderLibrary(message = "", tab = "all") {
         <form class="import card-flat" id="import-form">
           <label for="link" class="label">Recipe link</label>
           <div class="import-row">
-            <input id="link" type="url" inputmode="url" placeholder="https://…" autocomplete="off" value="${esc(pending)}" required>
+            <input id="link" type="url" inputmode="url" placeholder="https://…" autocomplete="off" value="${esc(typed)}" required>
             <button class="btn primary" type="submit" ${paired() ? "" : "disabled"}>Import</button>
           </div>
-          <p class="hint" id="status-line">${paired() ? "Checking…" : "This device is not paired yet, so importing is off. The two demo recipes work now."}</p>
+          <p class="hint" id="status-line" aria-live="polite">${paired() ? esc(statusNote || statusText) : "This device is not paired yet, so importing is off. The two demo recipes work now."}</p>
         </form>
         <div id="import-state">${message || importHtml}</div>
       </div>
@@ -449,18 +488,15 @@ async function renderLibrary(message = "", tab = "all") {
           <div class="cards">${DEMOS.map(cardHtml).join("")}</div>`}
       </div>
     </section>`;
-  $("#import-form").addEventListener("submit", (e) => { e.preventDefault(); doImport($("#link").value); });
+  $("#import-form").addEventListener("submit", (e) => { e.preventDefault(); statusNote = ""; showStatus(statusText); doImport($("#link").value); });
   $("#settings-btn").addEventListener("click", openSettings);
-  bindSaveButtons(app, () => renderLibrary($("#import-state")?.innerHTML || "", tab));
+  bindSaveButtons(app, () => renderLibrary($("#import-state")?.innerHTML || "", tab, { sync: false }));
   if (paired()) {
-    api("/api/me").then((me) => {
-      const line = $("#status-line");
-      if (line) line.textContent = `${me.device} · ${me.ai === "claude" ? "AI rewrite on" : "built-in rewrite (no AI key yet)"} · $${me.month_spend_usd.toFixed(2)} of $${me.cap_usd} this month`;
-    }).catch((e) => { const line = $("#status-line"); if (line) line.textContent = e.status === 401 ? "This device was unpaired. Ask for a new pairing link." : "Offline: your saved recipes still work."; });
-    syncLibrary(tab);
+    refreshStatus();
+    if (sync) syncLibrary();
   }
   // A shared link only fills the box: a link from another site must never start an import on its own.
-  if (pending) { store.del("pendingLink"); const line = $("#status-line"); if (line && paired()) line.textContent = "Shared link ready. Check it, then tap Import."; }
+  if (pending) { store.del("pendingLink"); if (paired()) { statusNote = "Shared link ready. Check it, then tap Import."; showStatus(statusNote); } }
 }
 
 function cardHtml(r) {
@@ -474,20 +510,30 @@ function cardHtml(r) {
   </div>`;
 }
 
-async function syncLibrary(tab = "all") {
-  const savedSync = syncSaved();
-  try {
-    const { recipes } = await api("/api/recipes");
-    const cached = cachedRecipes();
-    const missing = recipes.filter((r) => !cached[r.id] || (r.updated_at && cached[r.id].updated_at !== r.updated_at)).slice(0, 60);
-    for (let i = 0; i < missing.length; i += 6) {
-      const got = await Promise.all(missing.slice(i, i + 6).map((r) => api(`/api/recipes/${r.id}`).catch(() => null)));
-      got.filter(Boolean).forEach(cacheRecipe);
-    }
+// One library sync at a time, at most once a minute. Its re-render never starts another sync, and it re-renders only
+// when a recipe or the saved list really changed, so the library can never refresh itself in a loop.
+let syncing = null;
+let syncedAt = 0;
+
+function syncLibrary() {
+  if (syncing || !isStale(syncedAt)) return syncing;
+  syncing = (async () => {
+    const savedSync = syncSaved();
+    let fetched = 0;
+    try {
+      const { recipes } = await api("/api/recipes", quiet());
+      const missing = staleRecipes(recipes, cachedRecipes(), 600);
+      for (let i = 0; i < missing.length; i += 6) {
+        const got = (await Promise.all(missing.slice(i, i + 6).map((r) => api(`/api/recipes/${r.id}`, quiet()).catch(() => null)))).filter(Boolean);
+        got.forEach(cacheRecipe);
+        fetched += got.length;
+      }
+    } catch { /* offline: the cached library stays as it is */ }
     const savedChanged = await savedSync;
     const here = location.hash.replace(/^#\/?$/, "") === "" ? "all" : location.hash === "#/saved" ? "saved" : null;
-    if ((missing.length || savedChanged) && here === tab) renderLibrary($("#import-state")?.innerHTML || "", tab);
-  } catch { /* offline */ }
+    if ((fetched || savedChanged) && here) renderLibrary("", here, { sync: false });
+  })().finally(() => { syncedAt = Date.now(); syncing = null; });
+  return syncing;
 }
 
 // The import panel's content lives here, so a library re-render during an import (a heart tap, a sync) keeps it.
@@ -511,6 +557,7 @@ async function doImport(link) {
     const { recipe, cached } = await api("/api/import", { method: "POST", body: JSON.stringify({ url: link.trim() }) });
     clearInterval(timer);
     cacheRecipe(recipe);
+    const onLibrary = location.hash === "#/saved" ? "saved" : /^#?\/?$/.test(location.hash) ? "all" : null;
     const c = checksFor(recipe);
     const label = checkLabel(c);
     setImportState(`<a class="work ${c.total ? "check" : "ready"}" href="#/r/${recipe.id}${c.total ? "/check" : ""}">
@@ -522,6 +569,7 @@ async function doImport(link) {
         <li><span class="tick">✓</span>${recipe.model === "stub" ? "Built-in rewrite (no AI)" : `Rewritten by ${recipe.model.includes("haiku") ? "Haiku" : "Sonnet"} for $${recipe.cost_usd.toFixed(4)}`}</li>
         ${(recipe.notes || []).map((n) => `<li><span class="tick flag">!</span>${esc(n)}</li>`).join("")}
       </ul><span class="go">Open ▶</span></a>`);
+    if (onLibrary) renderLibrary("", onLibrary, { sync: false }); // the new card and count appear now
   } catch (e) {
     clearInterval(timer);
     setImportState(`<div class="work failed"><b>Could not import that link</b><p>${esc(e.message)}</p><p class="hint">Try another site's version of the recipe.</p></div>`);
@@ -906,6 +954,7 @@ function renderPair(code, name = "", go = false) {
     try {
       const r = await api("/api/pair", { method: "POST", body: JSON.stringify({ code, name: $("#dev").value }) });
       store.set("token", r.token);
+      resetFreshness();
       history.replaceState(null, "", "/#/");
       route();
     } catch (err) {
@@ -929,7 +978,7 @@ async function openSettings() {
   const un = $("#unpair");
   if (un) un.addEventListener("click", async () => {
     try { await api("/api/me", { method: "DELETE" }); } catch { /* already unpaired or offline: forget it here anyway */ }
-    store.del("token"); store.del("recipes"); closeSheet(); route();
+    store.del("token"); store.del("recipes"); resetFreshness(); closeSheet(); route();
   });
   if (paired()) {
     try {
