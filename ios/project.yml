@@ -24,6 +24,7 @@ targets:
       - path: ChopChop
     dependencies:
       - package: ChopChopKit
+      - target: ChopChopShare
     info:
       path: ChopChop/Info.plist
       properties:
@@ -50,6 +51,32 @@ targets:
         PRODUCT_NAME: ChopChop
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # "Share" a recipe link from Safari or any app. It hands the link to the app through chopchop://share?text=…, which
+  # only fills the import box.
+  ChopChopShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ChopChopShare
+    dependencies:
+      - package: ChopChopKit
+    info:
+      path: ChopChopShare/Info.plist
+      properties:
+        CFBundleDisplayName: Chop Chop
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.chopchop.ios.share
+        PRODUCT_NAME: ChopChopShare
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
   ChopChopUITests:
     type: bundle.ui-testing
     platform: iOS

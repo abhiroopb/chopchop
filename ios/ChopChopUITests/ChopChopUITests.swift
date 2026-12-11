@@ -4,6 +4,10 @@ import XCTest
 /// invented demo recipes show. These tests need the network.
 final class ChopChopUITests: XCTestCase {
 
+    /// The first launch on a freshly booted simulator loads the web app cold, which took over a minute on an iPad
+    /// runner, so the first page gets longer than later checks.
+    static let firstLoad: TimeInterval = 150
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -15,7 +19,7 @@ final class ChopChopUITests: XCTestCase {
     func testHomeShowsTheDemos() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(Self.text(app, containing: "Weeknight tomato pasta").waitForExistence(timeout: 60))
+        XCTAssertTrue(Self.text(app, containing: "Weeknight tomato pasta").waitForExistence(timeout: Self.firstLoad))
     }
 
     func testCookModeOpensOnADemo() {
@@ -23,6 +27,16 @@ final class ChopChopUITests: XCTestCase {
         app.launchArguments = ["-startPath", "#/cook/demo-pasta/0"]
         app.launch()
         XCTAssertTrue(Self.text(app, containing: "Bring a big pot").waitForExistence(timeout: 60))
+    }
+
+    /// What the Share Extension sends: the shared link lands in the import box, and nothing is imported.
+    func testASharedLinkFillsTheImportBox() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(Self.text(app, containing: "Weeknight tomato pasta").waitForExistence(timeout: Self.firstLoad))
+        app.open(URL(string: "chopchop://share?text=Dinner%20https://example.com/recipes/soup")!)
+        let box = app.webViews.textFields.matching(NSPredicate(format: "value CONTAINS %@", "example.com/recipes/soup")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 60))
     }
 }
 

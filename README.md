@@ -48,8 +48,8 @@ An iPhone and iPad version is in `ios/` for anyone who wants to build it.
   before it is stored, and the app shows it as an image, so a drawing can never run code.
 - The Android app (`android/`) is a small WebView wrapper. It adds a native keep-screen-on, vibration when a timer ends,
   "Share to Chop Chop" from any app, and opening pairing links in the app.
-- The iPhone and iPad app (`ios/`) is the same kind of wrapper in SwiftUI and WKWebView, with keep-screen-on and haptic
-  taps for the timer. It is source only (see "iPhone and iPad" below).
+- The iPhone and iPad app (`ios/`) is the same kind of wrapper in SwiftUI and WKWebView, with keep-screen-on, haptic
+  taps for the timer and a Share Extension. It is source only (see "iPhone and iPad" below).
 
 ## Who can use it
 
@@ -121,8 +121,12 @@ The build needs no Gradle: an Android SDK with build-tools 35.0.0 and platform a
 
 The `ios/` folder holds a SwiftUI shell for iPhone and iPad. Like the Android app, it loads the web app from your Worker
 and adds what a browser tab can't: the screen stays awake while you cook, and a timer that ends taps the phone. It is
-source only: there is no App Store or TestFlight build, so build it yourself with Xcode. It has no "Share to Chop Chop"
-yet, so paste a recipe link into the import box.
+source only: there is no App Store or TestFlight build, so build it yourself with Xcode.
+
+**Share to Chop Chop.** A Share Extension puts Chop Chop in the share sheet of Safari and other apps. Like Android's
+share target, it only fills the import box with the shared link, and you check it and tap Import. iOS gives share
+extensions no supported way to open their app, so the extension asks iOS to open Chop Chop, and when iOS declines it
+copies the link and tells you to paste it into the import box.
 
 <p>
   <img src="docs/ios/iphone-home.png" width="30%" alt="iPhone: the library with the two demo recipes">
@@ -147,12 +151,13 @@ To pair it, open your pairing link with `https://<your host>/` swapped for `chop
 pairing screen.
 
 To run it on your own iPhone or iPad, sign in with any Apple ID under Xcode > Settings > Accounts, then pick your team
-under the ChopChop target's Signing & Capabilities and change the bundle identifier to one of your own. With a free
+under the ChopChop and ChopChopShare targets' Signing & Capabilities and change both bundle identifiers to your own
+(the extension's must start with the app's). With a free
 Apple ID the app stops opening after 7 days until you build it again.
 
 The project is generated from `ios/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen). Edit that file and
 run `xcodegen generate` in `ios/`, rather than changing the project in Xcode. Which pages load inside the app, and where
-opened links go, live in the `ios/ChopChopKit` Swift package, which also tests on Linux (`swift test` in
+opened links go, and which link a share hands over, live in the `ios/ChopChopKit` Swift package, which also tests on Linux (`swift test` in
 `ios/ChopChopKit`). GitHub Actions builds the app and runs its tests on an iPhone and an iPad simulator on every change
 to `ios/`.
 
