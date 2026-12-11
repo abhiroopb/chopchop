@@ -39,7 +39,7 @@ private struct NotConfigured: View {
         ContentUnavailableView {
             Label("Set your Worker", systemImage: "server.rack")
         } description: {
-            Text("Deploy the Chop Chop Worker, then put its host in ios/Config.xcconfig as CHOPCHOP_HOST and build again.")
+            Text("Deploy the Chop Chop Worker, then set CHOPCHOP_HOST to its host in the ChopChop target's Build Settings and build again.")
         }
     }
 }

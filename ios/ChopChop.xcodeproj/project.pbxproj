@@ -33,7 +33,7 @@
 		B565701F93CEDADFE757A721 /* ChopChop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ChopChop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D2F300509C9A89336A3012EF /* ChopChopKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChopChopKit; path = ChopChopKit; sourceTree = SOURCE_ROOT; };
-		"TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		F89885808AED20137CFBBC08 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -87,6 +87,7 @@
 		87E3D38A6822213C02760741 = {
 			isa = PBXGroup;
 			children = (
+				F89885808AED20137CFBBC08 /* Config.xcconfig */,
 				11F2302711D9862C20F57494 /* ChopChop */,
 				78EB64D822F708274EB1B8C2 /* ChopChopUITests */,
 				85EE4E43F15A5983DB7CD3B3 /* Packages */,
@@ -94,10 +95,10 @@
 			);
 			sourceTree = "<group>";
 		};
-		"TEMP_F4EAC5A7-0547-4C02-B724-99269FEA7E06" /* ios */ = {
+		"TEMP_20B6CE03-A9B7-43C7-B341-592902BB0411" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */,
+				F89885808AED20137CFBBC08 /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -241,7 +242,7 @@
 		};
 		30C897374E063B1ACA3CF458 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */;
+			baseConfigurationReference = F89885808AED20137CFBBC08 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -353,7 +354,7 @@
 		};
 		9654EBECA3F3B744B230711B /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */;
+			baseConfigurationReference = F89885808AED20137CFBBC08 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

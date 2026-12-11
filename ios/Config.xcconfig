@@ -1,3 +1,0 @@
-// The Chop Chop Worker this build talks to. Deploy your own Worker (see the README), put its host here, and build.
-// The app loads pages only from this host, and only this host gets the native bridge.
-CHOPCHOP_HOST = chopchop.spirited-koala.workers.dev

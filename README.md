@@ -132,8 +132,9 @@ The screenshots show the built-in demo recipes on an unpaired device.
 
 ### Build it yourself
 
-1. Deploy your own Worker (above), then put its host in `ios/Config.xcconfig` as `CHOPCHOP_HOST`. The app loads pages
-   only from that host, and only that host gets the keep-awake and haptics bridge.
+1. Deploy your own Worker (above), then set `CHOPCHOP_HOST` to its host in the ChopChop target's Build Settings in Xcode
+   (or in `ios/project.yml`, then run `xcodegen generate`). The app loads pages only from that host, and only that host
+   gets the keep-awake and haptics bridge.
 2. On a Mac, install Xcode 26 (from the Mac App Store). The app runs on iOS 17 or later.
 3. Open `ios/ChopChop.xcodeproj`, pick an iPhone or iPad simulator, and press Run. The simulator needs no Apple account.
 
