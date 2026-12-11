@@ -33,7 +33,6 @@
 		B565701F93CEDADFE757A721 /* ChopChop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ChopChop.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D2F300509C9A89336A3012EF /* ChopChopKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChopChopKit; path = ChopChopKit; sourceTree = SOURCE_ROOT; };
-		F89885808AED20137CFBBC08 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -87,20 +86,11 @@
 		87E3D38A6822213C02760741 = {
 			isa = PBXGroup;
 			children = (
-				F89885808AED20137CFBBC08 /* Config.xcconfig */,
 				11F2302711D9862C20F57494 /* ChopChop */,
 				78EB64D822F708274EB1B8C2 /* ChopChopUITests */,
 				85EE4E43F15A5983DB7CD3B3 /* Packages */,
 				65C1ECB770AC0B4F20D5CC9B /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		"TEMP_20B6CE03-A9B7-43C7-B341-592902BB0411" /* ios */ = {
-			isa = PBXGroup;
-			children = (
-				F89885808AED20137CFBBC08 /* Config.xcconfig */,
-			);
-			path = ios;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -242,7 +232,6 @@
 		};
 		30C897374E063B1ACA3CF458 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F89885808AED20137CFBBC08 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -305,6 +294,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CHOPCHOP_HOST = "chopchop.spirited-koala.workers.dev";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = ChopChop/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -339,6 +329,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CHOPCHOP_HOST = "chopchop.spirited-koala.workers.dev";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = ChopChop/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -354,7 +345,6 @@
 		};
 		9654EBECA3F3B744B230711B /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = F89885808AED20137CFBBC08 /* Config.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
