@@ -1,0 +1,469 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 54;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		07379F233C8A0374AA767060 /* ChopChopUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13864397785922E4F4B1EC04 /* ChopChopUITests.swift */; };
+		344C2BEDF0B8C4EDBFA93F14 /* WebShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C379EC00817DEC95836DD0 /* WebShell.swift */; };
+		4783DE843A8453F79017CAE8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */; };
+		4D5F4D6027BB7359E5D64097 /* ChopChopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35BE3E2EDB8F2999F55EE3B2 /* ChopChopApp.swift */; };
+		84140DA60E53CF076B0BED78 /* ChopChopKit in Frameworks */ = {isa = PBXBuildFile; productRef = 81ECCD3FEBD8EF3D89470AEB /* ChopChopKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		BB5B5908D2EBCB3B4B4071A2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C9983E71D02A1835D8C9861F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 737597CF4B92AA74E1A326EB;
+			remoteInfo = ChopChop;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		13864397785922E4F4B1EC04 /* ChopChopUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChopChopUITests.swift; sourceTree = "<group>"; };
+		35BE3E2EDB8F2999F55EE3B2 /* ChopChopApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChopChopApp.swift; sourceTree = "<group>"; };
+		628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ChopChopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6C379EC00817DEC95836DD0 /* WebShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebShell.swift; sourceTree = "<group>"; };
+		B1B759B93A0F3096E6FF2B61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B565701F93CEDADFE757A721 /* ChopChop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ChopChop.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D2F300509C9A89336A3012EF /* ChopChopKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChopChopKit; path = ChopChopKit; sourceTree = SOURCE_ROOT; };
+		"TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8730B39F98049B8B405DA661 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				84140DA60E53CF076B0BED78 /* ChopChopKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		11F2302711D9862C20F57494 /* ChopChop */ = {
+			isa = PBXGroup;
+			children = (
+				BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */,
+				35BE3E2EDB8F2999F55EE3B2 /* ChopChopApp.swift */,
+				B1B759B93A0F3096E6FF2B61 /* Info.plist */,
+				A6C379EC00817DEC95836DD0 /* WebShell.swift */,
+			);
+			path = ChopChop;
+			sourceTree = "<group>";
+		};
+		65C1ECB770AC0B4F20D5CC9B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B565701F93CEDADFE757A721 /* ChopChop.app */,
+				628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		78EB64D822F708274EB1B8C2 /* ChopChopUITests */ = {
+			isa = PBXGroup;
+			children = (
+				13864397785922E4F4B1EC04 /* ChopChopUITests.swift */,
+			);
+			path = ChopChopUITests;
+			sourceTree = "<group>";
+		};
+		85EE4E43F15A5983DB7CD3B3 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				D2F300509C9A89336A3012EF /* ChopChopKit */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		87E3D38A6822213C02760741 = {
+			isa = PBXGroup;
+			children = (
+				11F2302711D9862C20F57494 /* ChopChop */,
+				78EB64D822F708274EB1B8C2 /* ChopChopUITests */,
+				85EE4E43F15A5983DB7CD3B3 /* Packages */,
+				65C1ECB770AC0B4F20D5CC9B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		"TEMP_F4EAC5A7-0547-4C02-B724-99269FEA7E06" /* ios */ = {
+			isa = PBXGroup;
+			children = (
+				"TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */,
+			);
+			path = ios;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		737597CF4B92AA74E1A326EB /* ChopChop */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0C253296D30058FCA5E384CE /* Build configuration list for PBXNativeTarget "ChopChop" */;
+			buildPhases = (
+				52C43F283A85756436371156 /* Sources */,
+				934E0ECD4C649376F906659C /* Resources */,
+				8730B39F98049B8B405DA661 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ChopChop;
+			packageProductDependencies = (
+				81ECCD3FEBD8EF3D89470AEB /* ChopChopKit */,
+			);
+			productName = ChopChop;
+			productReference = B565701F93CEDADFE757A721 /* ChopChop.app */;
+			productType = "com.apple.product-type.application";
+		};
+		879C6ABB427F02B71498A6C9 /* ChopChopUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9F7845D709BB847855FC22AF /* Build configuration list for PBXNativeTarget "ChopChopUITests" */;
+			buildPhases = (
+				0FAC188D9B0FD95CF4A06B64 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C801DF0B282BD9101D887C47 /* PBXTargetDependency */,
+			);
+			name = ChopChopUITests;
+			productName = ChopChopUITests;
+			productReference = 628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C9983E71D02A1835D8C9861F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					737597CF4B92AA74E1A326EB = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					879C6ABB427F02B71498A6C9 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+						TestTargetID = 737597CF4B92AA74E1A326EB;
+					};
+				};
+			};
+			buildConfigurationList = 6874671E184A07893A6192A9 /* Build configuration list for PBXProject "ChopChop" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 87E3D38A6822213C02760741;
+			packageReferences = (
+				AAE2D33998698B5311091DC3 /* XCLocalSwiftPackageReference "ChopChopKit" */,
+			);
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				737597CF4B92AA74E1A326EB /* ChopChop */,
+				879C6ABB427F02B71498A6C9 /* ChopChopUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		934E0ECD4C649376F906659C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4783DE843A8453F79017CAE8 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0FAC188D9B0FD95CF4A06B64 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				07379F233C8A0374AA767060 /* ChopChopUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		52C43F283A85756436371156 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D5F4D6027BB7359E5D64097 /* ChopChopApp.swift in Sources */,
+				344C2BEDF0B8C4EDBFA93F14 /* WebShell.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C801DF0B282BD9101D887C47 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 737597CF4B92AA74E1A326EB /* ChopChop */;
+			targetProxy = BB5B5908D2EBCB3B4B4071A2 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		03600F90AEE16146CEE42007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ChopChop;
+			};
+			name = Release;
+		};
+		30C897374E063B1ACA3CF458 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		6EB734B52E28C23CA0E27413 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = ChopChop/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios;
+				PRODUCT_NAME = ChopChop;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		718214E092B6DD4DA1BA9768 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ChopChop;
+			};
+			name = Debug;
+		};
+		7595013D13AF10220FB854E4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = ChopChop/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios;
+				PRODUCT_NAME = ChopChop;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9654EBECA3F3B744B230711B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = "TEMP_CF2CD150-D0DF-415A-AA35-0A58BAEC16DC" /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0C253296D30058FCA5E384CE /* Build configuration list for PBXNativeTarget "ChopChop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7595013D13AF10220FB854E4 /* Debug */,
+				6EB734B52E28C23CA0E27413 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6874671E184A07893A6192A9 /* Build configuration list for PBXProject "ChopChop" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9654EBECA3F3B744B230711B /* Debug */,
+				30C897374E063B1ACA3CF458 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9F7845D709BB847855FC22AF /* Build configuration list for PBXNativeTarget "ChopChopUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				718214E092B6DD4DA1BA9768 /* Debug */,
+				03600F90AEE16146CEE42007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AAE2D33998698B5311091DC3 /* XCLocalSwiftPackageReference "ChopChopKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ChopChopKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		81ECCD3FEBD8EF3D89470AEB /* ChopChopKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChopChopKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = C9983E71D02A1835D8C9861F /* Project object */;
+}
