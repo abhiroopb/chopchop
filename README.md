@@ -7,6 +7,7 @@ Paste any recipe link. Cook it one step at a time.
 Chop Chop reads a recipe page, rewrites it into short steps with the right amounts inside each step, and gives you a
 big-type cook mode for the kitchen: one step on screen, a timer that stays in the top bar, a picture of what is in the
 pan, and the screen kept awake until you finish. It runs as a web app on any phone or tablet and as an Android app.
+An iPhone and iPad version is in `ios/` for anyone who wants to build it.
 
 | Cook mode, phone | Prep round, tablet | Things to check, phone |
 |---|---|---|
@@ -47,6 +48,8 @@ pan, and the screen kept awake until you finish. It runs as a web app on any pho
   before it is stored, and the app shows it as an image, so a drawing can never run code.
 - The Android app (`android/`) is a small WebView wrapper. It adds a native keep-screen-on, vibration when a timer ends,
   "Share to Chop Chop" from any app, and opening pairing links in the app.
+- The iPhone and iPad app (`ios/`) is the same kind of wrapper in SwiftUI and WKWebView, with keep-screen-on and haptic
+  taps for the timer. It is source only (see "iPhone and iPad" below).
 
 ## Who can use it
 
@@ -108,6 +111,45 @@ The build needs no Gradle: an Android SDK with build-tools 35.0.0 and platform a
    The first run makes a signing key at `KEYSTORE` with its password next to it. Keep both out of git and back them up:
    Android only installs an update signed with the same key.
 3. The APK is `android/build/chopchop-<version>.apk`. Bump `android/version.txt` for each release.
+
+## iPhone and iPad
+
+The `ios/` folder holds a SwiftUI shell for iPhone and iPad. Like the Android app, it loads the web app from your Worker
+and adds what a browser tab can't: the screen stays awake while you cook, and a timer that ends taps the phone. It is
+source only: there is no App Store or TestFlight build, so build it yourself with Xcode. It has no "Share to Chop Chop"
+yet, so paste a recipe link into the import box.
+
+<p>
+  <img src="docs/ios/iphone-home.png" width="30%" alt="iPhone: the library with the two demo recipes">
+  <img src="docs/ios/iphone-recipe.png" width="30%" alt="iPhone: the demo pasta recipe">
+  <img src="docs/ios/iphone-cook.png" width="30%" alt="iPhone: cook mode on a step of the demo pasta">
+</p>
+<p>
+  <img src="docs/ios/ipad-cook.png" width="60%" alt="iPad: cook mode on the demo pasta">
+</p>
+
+The screenshots show the built-in demo recipes on an unpaired device.
+
+### Build it yourself
+
+1. Deploy your own Worker (above), then set `CHOPCHOP_HOST` to its host in the ChopChop target's Build Settings in Xcode
+   (or in `ios/project.yml`, then run `xcodegen generate`). The app loads pages only from that host, and only that host
+   gets the keep-awake and haptics bridge.
+2. On a Mac, install Xcode 26 (from the Mac App Store). The app runs on iOS 17 or later.
+3. Open `ios/ChopChop.xcodeproj`, pick an iPhone or iPad simulator, and press Run. The simulator needs no Apple account.
+
+To pair it, open your pairing link with `https://<your host>/` swapped for `chopchop://`, or paste the code on the
+pairing screen.
+
+To run it on your own iPhone or iPad, sign in with any Apple ID under Xcode > Settings > Accounts, then pick your team
+under the ChopChop target's Signing & Capabilities and change the bundle identifier to one of your own. With a free
+Apple ID the app stops opening after 7 days until you build it again.
+
+The project is generated from `ios/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen). Edit that file and
+run `xcodegen generate` in `ios/`, rather than changing the project in Xcode. Which pages load inside the app, and where
+opened links go, live in the `ios/ChopChopKit` Swift package, which also tests on Linux (`swift test` in
+`ios/ChopChopKit`). GitHub Actions builds the app and runs its tests on an iPhone and an iPad simulator on every change
+to `ios/`.
 
 ## Quality test
 
