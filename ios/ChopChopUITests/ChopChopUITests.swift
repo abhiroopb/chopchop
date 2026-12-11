@@ -24,6 +24,16 @@ final class ChopChopUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(Self.text(app, containing: "Bring a big pot").waitForExistence(timeout: 60))
     }
+
+    /// What the Share Extension sends: the shared link lands in the import box, and nothing is imported.
+    func testASharedLinkFillsTheImportBox() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(Self.text(app, containing: "Weeknight tomato pasta").waitForExistence(timeout: 60))
+        app.open(URL(string: "chopchop://share?text=Dinner%20https://example.com/recipes/soup")!)
+        let box = app.webViews.textFields.matching(NSPredicate(format: "value CONTAINS %@", "example.com/recipes/soup")).firstMatch
+        XCTAssertTrue(box.waitForExistence(timeout: 60))
+    }
 }
 
 /// Saves README screenshots of the demos. It runs only when CI sets TEST_RUNNER_SHOTS_DIR and TEST_RUNNER_SHOTS_PREFIX.
