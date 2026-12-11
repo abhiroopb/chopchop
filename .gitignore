@@ -3,3 +3,6 @@ android/build/
 .wrangler/
 *.jks
 *.pass
+ios/build/
+xcuserdata/
+*.xcuserstate
