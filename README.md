@@ -72,6 +72,9 @@ installs from your browser or file manager.
 2. Tap **Add app** and paste `https://github.com/abhiroopb/chopchop`.
 3. Tap **Add**, then **Install**. Obtainium checks this repo's releases and offers each new version.
 
+Releases 1.0.0 to 1.1.2 all reported version 1.0.0 inside the app, so Obtainium kept offering an update it had
+already installed. 1.1.3 reports its real version: tap **Update** once and the entry reads up to date.
+
 ### Pair it
 
 Open the pairing link you were given. It opens in the app, or paste the code on the pairing screen. One link pairs one
@@ -110,7 +113,9 @@ The build needs no Gradle: an Android SDK with build-tools 35.0.0 and platform a
 
    The first run makes a signing key at `KEYSTORE` with its password next to it. Keep both out of git and back them up:
    Android only installs an update signed with the same key.
-3. The APK is `android/build/chopchop-<version>.apk`. Bump `android/version.txt` for each release.
+3. The APK is `android/build/chopchop-<version>.apk`. For each release, bump `android/version.txt` and build with
+   `TAG=v<version>`: the build refuses a tag that doesn't match, sets the version name from it and the version code to
+   major×10000 + minor×100 + patch, and fails if the signed APK reports anything else.
 
 ## iPhone and iPad
 
