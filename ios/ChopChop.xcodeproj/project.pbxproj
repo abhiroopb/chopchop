@@ -8,13 +8,23 @@
 
 /* Begin PBXBuildFile section */
 		07379F233C8A0374AA767060 /* ChopChopUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13864397785922E4F4B1EC04 /* ChopChopUITests.swift */; };
+		2B495DAD9AFC0D657925C249 /* ChopChopShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 165C33971AA776F66D295343 /* ChopChopShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3257CFB84170D01CBCB6DD32 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05E84D1B82B995460A69E6CC /* ShareViewController.swift */; };
 		344C2BEDF0B8C4EDBFA93F14 /* WebShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C379EC00817DEC95836DD0 /* WebShell.swift */; };
 		4783DE843A8453F79017CAE8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BAD5C638ABD0EF2DA7C1E247 /* Assets.xcassets */; };
 		4D5F4D6027BB7359E5D64097 /* ChopChopApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35BE3E2EDB8F2999F55EE3B2 /* ChopChopApp.swift */; };
+		69CCB9BFE3FFB9560C92DA66 /* ChopChopKit in Frameworks */ = {isa = PBXBuildFile; productRef = 30992FE0C898FB1C5F846E0C /* ChopChopKit */; };
 		84140DA60E53CF076B0BED78 /* ChopChopKit in Frameworks */ = {isa = PBXBuildFile; productRef = 81ECCD3FEBD8EF3D89470AEB /* ChopChopKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		01D33CB84FEA6FCE422A33F3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C9983E71D02A1835D8C9861F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D4177291AAD75F26DB3287FE;
+			remoteInfo = ChopChopShare;
+		};
 		BB5B5908D2EBCB3B4B4071A2 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = C9983E71D02A1835D8C9861F /* Project object */;
@@ -24,10 +34,27 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		FE268382F25E3DB994B66D73 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				2B495DAD9AFC0D657925C249 /* ChopChopShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		05E84D1B82B995460A69E6CC /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		13864397785922E4F4B1EC04 /* ChopChopUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChopChopUITests.swift; sourceTree = "<group>"; };
+		165C33971AA776F66D295343 /* ChopChopShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ChopChopShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		35BE3E2EDB8F2999F55EE3B2 /* ChopChopApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChopChopApp.swift; sourceTree = "<group>"; };
 		628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ChopChopUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7B6543079A46A582634CB278 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A6C379EC00817DEC95836DD0 /* WebShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebShell.swift; sourceTree = "<group>"; };
 		B1B759B93A0F3096E6FF2B61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B565701F93CEDADFE757A721 /* ChopChop.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ChopChop.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -36,6 +63,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		1857EAB505F208E77482A692 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				69CCB9BFE3FFB9560C92DA66 /* ChopChopKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8730B39F98049B8B405DA661 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -62,6 +97,7 @@
 			isa = PBXGroup;
 			children = (
 				B565701F93CEDADFE757A721 /* ChopChop.app */,
+				165C33971AA776F66D295343 /* ChopChopShare.appex */,
 				628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */,
 			);
 			name = Products;
@@ -87,10 +123,20 @@
 			isa = PBXGroup;
 			children = (
 				11F2302711D9862C20F57494 /* ChopChop */,
+				DB1B5F1EE9AAAD2907FCAE40 /* ChopChopShare */,
 				78EB64D822F708274EB1B8C2 /* ChopChopUITests */,
 				85EE4E43F15A5983DB7CD3B3 /* Packages */,
 				65C1ECB770AC0B4F20D5CC9B /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		DB1B5F1EE9AAAD2907FCAE40 /* ChopChopShare */ = {
+			isa = PBXGroup;
+			children = (
+				7B6543079A46A582634CB278 /* Info.plist */,
+				05E84D1B82B995460A69E6CC /* ShareViewController.swift */,
+			);
+			path = ChopChopShare;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -103,10 +149,12 @@
 				52C43F283A85756436371156 /* Sources */,
 				934E0ECD4C649376F906659C /* Resources */,
 				8730B39F98049B8B405DA661 /* Frameworks */,
+				FE268382F25E3DB994B66D73 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7739913598DB2BF736267453 /* PBXTargetDependency */,
 			);
 			name = ChopChop;
 			packageProductDependencies = (
@@ -132,6 +180,25 @@
 			productReference = 628DC581F5453F9C12022F06 /* ChopChopUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		D4177291AAD75F26DB3287FE /* ChopChopShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 21245D058284235EEB6B3BE5 /* Build configuration list for PBXNativeTarget "ChopChopShare" */;
+			buildPhases = (
+				4615361A3BEFA25AF5756174 /* Sources */,
+				1857EAB505F208E77482A692 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ChopChopShare;
+			packageProductDependencies = (
+				30992FE0C898FB1C5F846E0C /* ChopChopKit */,
+			);
+			productName = ChopChopShare;
+			productReference = 165C33971AA776F66D295343 /* ChopChopShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -149,6 +216,10 @@
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = 737597CF4B92AA74E1A326EB;
+					};
+					D4177291AAD75F26DB3287FE = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -168,6 +239,7 @@
 			projectRoot = "";
 			targets = (
 				737597CF4B92AA74E1A326EB /* ChopChop */,
+				D4177291AAD75F26DB3287FE /* ChopChopShare */,
 				879C6ABB427F02B71498A6C9 /* ChopChopUITests */,
 			);
 		};
@@ -193,6 +265,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4615361A3BEFA25AF5756174 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3257CFB84170D01CBCB6DD32 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		52C43F283A85756436371156 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -205,6 +285,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		7739913598DB2BF736267453 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D4177291AAD75F26DB3287FE /* ChopChopShare */;
+			targetProxy = 01D33CB84FEA6FCE422A33F3 /* PBXContainerItemProxy */;
+		};
 		C801DF0B282BD9101D887C47 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 737597CF4B92AA74E1A326EB /* ChopChop */;
@@ -229,6 +314,23 @@
 				TEST_TARGET_NAME = ChopChop;
 			};
 			name = Release;
+		};
+		206346D45BD3699B4B1AE2CC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = ChopChopShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios.share;
+				PRODUCT_NAME = ChopChopShare;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		30C897374E063B1ACA3CF458 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -343,6 +445,23 @@
 			};
 			name = Debug;
 		};
+		83F1B3FBA2A16427150B9701 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = ChopChopShare/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.chopchop.ios.share;
+				PRODUCT_NAME = ChopChopShare;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		9654EBECA3F3B744B230711B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -422,6 +541,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		21245D058284235EEB6B3BE5 /* Build configuration list for PBXNativeTarget "ChopChopShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				206346D45BD3699B4B1AE2CC /* Debug */,
+				83F1B3FBA2A16427150B9701 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		6874671E184A07893A6192A9 /* Build configuration list for PBXProject "ChopChop" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -450,6 +578,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		30992FE0C898FB1C5F846E0C /* ChopChopKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChopChopKit;
+		};
 		81ECCD3FEBD8EF3D89470AEB /* ChopChopKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ChopChopKit;

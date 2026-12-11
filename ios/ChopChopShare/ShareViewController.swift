@@ -5,9 +5,9 @@ import UniformTypeIdentifiers
 /// "Share" a recipe link from Safari or any app to Chop Chop. Like Android's share target, it only fills Chop Chop's
 /// import box; the person checks the link and taps Import in the app.
 ///
-/// iOS gives share extensions no supported way to open their app, so this tries the app's own `chopchop://` link
-/// through the extension context, then through the responder chain. If neither opens Chop Chop, it copies the link
-/// and says to paste it into Chop Chop.
+/// iOS gives share extensions no supported way to open their app, so this asks the extension context to open the
+/// app's own `chopchop://` link. When iOS declines, it copies the link and says to paste it into Chop Chop. The
+/// extension uses only extension-safe calls.
 final class ShareViewController: UIViewController {
     private let label = UILabel()
 
@@ -73,14 +73,7 @@ final class ShareViewController: UIViewController {
     }
 
     private func open(_ url: URL) async -> Bool {
-        if let context = extensionContext, await context.open(url) { return true }
-        var responder: UIResponder? = self
-        while let r = responder {
-            if let app = r as? UIApplication {
-                return await app.open(url, options: [:])
-            }
-            responder = r.next
-        }
-        return false
+        guard let context = extensionContext else { return false }
+        return await context.open(url)
     }
 }

@@ -76,8 +76,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.chopchop.ios.share
         PRODUCT_NAME: ChopChopShare
         TARGETED_DEVICE_FAMILY: "1,2"
-        # The extension opens its own app through the responder chain, which the extension-only API check forbids.
-        APPLICATION_EXTENSION_API_ONLY: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
   ChopChopUITests:
     type: bundle.ui-testing
     platform: iOS
